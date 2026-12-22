@@ -41,3 +41,8 @@ Tested only in headless Chromium (software rendering): 280 draw calls and about 
 Seven missions from four of five named characters (Rico, Marisol, June, Theo; Dev is a passenger and friend), authored dialogue, four friendship levels, a journal (J or the Journal button) and a rotating direction arrow. Stage 4 saves upgrade in place. Story data lives in `game/story.ts`.
 
 Tested: logic script (save migration, all missions completed by advancing steps, no repeat-chat points) and a headless touch-viewport conversation, accept, journal and abandon flow. Not tested: driving each new route, the time limit, or any real device.
+
+## Stage 6
+"The Quiet Deal" (from Vex, after The First Delivery): $600, plus $250 for a head shot; hitting a bystander fails it and costs $150. Right-click or Aim to scope, click or Fire to shoot, wheel or +/- to zoom, R to reload. Nameplates are DOM labels for nearby characters. The save stays at version 2 (no new fields).
+
+Tested in headless Chromium with a touch viewport (body shot, head shot, bystander hit, refresh), plus a logic script completing all 8 missions. Not tested: mouse aiming controls, out-of-ammo, or any real device. Labels are not hidden behind walls.

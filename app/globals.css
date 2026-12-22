@@ -36,3 +36,18 @@ header .goal{background:none;border:0;padding:0}
 .brief p{white-space:pre-line}.brief button{justify-self:stretch;padding:.45rem}
 .way.close .arrow{filter:drop-shadow(0 0 8px #ffe14d)}.way.close .dist{animation:pulse 1s infinite alternate}
 @keyframes pulse{to{transform:scale(1.35)}}
+.plate{position:absolute;left:0;top:0;pointer-events:none;font-size:12px;white-space:nowrap;padding:1px 6px;border-radius:4px;background:#241a3dcc;color:#fff3e0}
+.plate.friend{border-bottom:2px solid #35f2e8}.plate.hostile{background:#7a1020;color:#fff}.plate.target{background:#e11d3a;color:#fff;font-weight:700}
+.plate[hidden],.scope[hidden],.ammo[hidden]{display:none}
+.scope{position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at center,transparent 0 41vmin,#000 42vmin)}
+.scope i,.scope b{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#111}
+.scope i{width:84vmin;height:1px}.scope b{width:1px;height:84vmin}
+.ammo{position:absolute;bottom:40px;left:50%;transform:translateX(-50%);white-space:nowrap;background:#241a3dcc;padding:.3rem .7rem;border-radius:6px;pointer-events:none}
+.guns{display:none}
+@media (pointer:coarse){
+ .armed .guns{display:flex;gap:8px;position:absolute;right:12px;top:70px}
+ .guns button{width:52px;height:52px;padding:0;border-radius:50%;opacity:.85;touch-action:none;font-size:13px}
+ .scoped .guns{top:auto;bottom:16px}.scoped .stick,.scoped .pad{display:none}.ammo{bottom:80px}
+}
+.scoped .way,.scoped .prompt,.scoped .hint{display:none}
+.scoped .ammo{top:12px;bottom:auto}

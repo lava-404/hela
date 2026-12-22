@@ -13,6 +13,7 @@ import { createWorld } from "./world";
 import { createAudio } from "./audio";
 import { createStory, MISSIONS, NPCS, type Panel } from "./story";
 import { createLife } from "./life";
+import { createSniper } from "./sniper";
 import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
 import { loadCar, loadCharacter } from "./models";
 
@@ -92,14 +93,25 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
 
   const life = createLife(scene), mission = MISSIONS[0];
   const looks = [{ hair: "buzz", skin: [0.3, 0.14, 0.07], shirt: [0.02, 0.45, 0.4], legs: [0.6, 0.55, 0.45] }, { female: true, hair: "buns", shirt: [0.9, 0.45, 0.05] },
-    { hair: "hair", skin: [0.25, 0.11, 0.05], shirt: [0.95, 0.75, 0.05] }, { female: true, hair: "long", skin: [0.75, 0.45, 0.3], shirt: [0.3, 0.1, 0.7] }, { hair: "buzz", shirt: [0.75, 0.75, 0.7], legs: [0.1, 0.2, 0.3] }];
+    { hair: "hair", skin: [0.25, 0.11, 0.05], shirt: [0.95, 0.75, 0.05] }, { female: true, hair: "long", skin: [0.75, 0.45, 0.3], shirt: [0.3, 0.1, 0.7] }, { hair: "buzz", shirt: [0.75, 0.75, 0.7], legs: [0.1, 0.2, 0.3] }, { female: true, hair: "buns", skin: [0.4, 0.2, 0.1], shirt: [0.05, 0.05, 0.06], legs: [0.3, 0.02, 0.1] }];
   const people = NPCS.map((n, i) => {
     const node = new TransformNode(n.id, scene); node.position.set(n.at[0], 0, n.at[1]);
-    const gem = box(0.28, 0.28, 0.28, 0, 2.7, 0, "#35f2e8", node); gem.rotation.set(0.78, 0, 0.78);
     const p = { ...n, node, anim: null as Awaited<ReturnType<typeof loadCharacter>> | null };
     loadCharacter(scene, node, looks[i]).then(a => { p.anim = a; }, failed);
     return p;
   });
+  scene.meshes.forEach(m => { if (m.receiveShadows) m.metadata = { wall: true }; });
+  const roster = ["Lena Ortiz", "Marcus Bell", "Priya Shah", "Noah Kim"];
+  const sniper = createSniper(scene, root, [...people.map(n => ({ id: n.id, name: n.name, node: n.node, role: "friend" as const })), ...life.peds.map((node, i) => ({ id: "ped" + i, name: roster[i], node, role: "civilian" as const }))], {
+    result: r => { const p = story.shot(r); if (p) { sniper.close(); show(p); } },
+    empty: () => story.outOfAmmo(),
+    sound: k => (k === "shot" ? audio.shot() : audio.beep()),
+  });
+  const gunKey = (code: string) => {
+    if (code === "Aim") sniper.toggle(); else if (code === "Fire") sniper.fire(); else if (code === "KeyR") sniper.reload();
+    else if (code === "ZoomIn") sniper.zoom(1); else if (code === "ZoomOut") sniper.zoom(-1); else return false;
+    return true;
+  };
   const marker = CreateCylinder("marker", { diameter: 1.2, height: 9, cap: 0, tessellation: 20, sideOrientation: 2 }, scene);
   const beam = new StandardMaterial("beam", scene); beam.disableLighting = true; beam.emissiveColor = new Color3(1, 0.85, 0.2); beam.alpha = 0.28; marker.material = beam;
   const $ = (c: string) => root.querySelector<HTMLElement>(c)!;
@@ -111,6 +123,7 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   const story = createStory(store ?? { getItem: () => null, setItem: () => {} }, toast); story.resume();
   const show = (p: Panel | null) => { briefing = !!p; on.panel(p); if (p) { keys.clear(); if (document.pointerLockElement) document.exitPointerLock(); } };
   const choose = (id: string) => {
+    if (id.startsWith("accept")) sniper.rearm();
     show(story.choose(id));
     if (driving && story.current()?.kind === "enterCar") story.advance();
   };
@@ -167,9 +180,9 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
 
   const stick = root.querySelector<HTMLElement>(".stick")!, knob = stick.firstElementChild as HTMLElement;
   const abort = new AbortController(), o = { signal: abort.signal };
-  const press = (code: string) => { if (paused) return; audio.start(); audio.mute(false); if (code === "KeyE") use(); else keys.add(code); };
+  const press = (code: string) => { if (paused) return; audio.start(); audio.mute(false); if (briefing || gunKey(code)) return; if (code === "KeyE") use(); else keys.add(code); };
   addEventListener("keydown", e => {
-    if (e.code === "Escape") { if (!e.repeat) { if (briefing) show(null); else setPaused(!paused); } return; }
+    if (e.code === "Escape") { if (!e.repeat) { if (briefing) show(null); else if (sniper.scoped) sniper.close(); else setPaused(!paused); } return; }
     if (e.code === "KeyJ" && !e.repeat && !paused) { show(briefing ? null : story.journal()); return; }
     if (e.code === "Space") e.preventDefault();
     if (!e.repeat) press(e.code);
@@ -177,8 +190,8 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   addEventListener("keyup", e => keys.delete(e.code), o);
   addEventListener("blur", () => setPaused(true), o);
   document.addEventListener("visibilitychange", () => { if (document.hidden) setPaused(true); }, o);
-  document.addEventListener("pointerlockchange", () => { if (!document.pointerLockElement && !paused && !briefing) setPaused(true); }, o);
-  const look = (dx: number, dy: number) => { lookIdle = 0; if (driving) orbit = Math.max(-2.6, Math.min(2.6, orbit + dx * 0.004)); else yaw += dx * 0.005; pitch = Math.min(1.1, Math.max(0.1, pitch + dy * 0.004)); };
+  document.addEventListener("pointerlockchange", () => { if (!document.pointerLockElement && !paused && !briefing) { if (sniper.scoped) sniper.close(); else setPaused(true); } }, o);
+  const look = (dx: number, dy: number) => { if (sniper.scoped) { sniper.aim(dx, dy); return; } lookIdle = 0; if (driving) orbit = Math.max(-2.6, Math.min(2.6, orbit + dx * 0.004)); else yaw += dx * 0.005; pitch = Math.min(1.1, Math.max(0.1, pitch + dy * 0.004)); };
   const moveStick = (e: PointerEvent) => {
     const r = stick.getBoundingClientRect(), h = r.width / 2;
     let x = (e.clientX - r.left - h) / h, y = (e.clientY - r.top - h) / h;
@@ -200,6 +213,9 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
     else if (e.pointerId === lookId) { look(e.clientX - lx, e.clientY - ly); lx = e.clientX; ly = e.clientY; }
     else if (document.pointerLockElement === canvas) look(e.movementX, e.movementY);
   }, o);
+  canvas.addEventListener("mousedown", e => { if (paused || briefing) return; if (e.button === 2) sniper.toggle(); else if (e.button === 0) sniper.fire(); }, o);
+  root.addEventListener("contextmenu", e => e.preventDefault(), o);
+  addEventListener("wheel", e => { if (sniper.scoped) sniper.zoom(e.deltaY < 0 ? 1 : -1); }, o);
   const up = (e: PointerEvent) => {
     const key = (e.target as HTMLElement).dataset.key; if (key) keys.delete(key);
     if (e.pointerId === stickId) { stickId = -1; jx = jy = 0; knob.style.transform = ""; }
@@ -221,7 +237,7 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
 
   engine.runRenderLoop(() => {
     const raw = engine.getDeltaTime(), dt = Math.min(raw / 1000, 0.05);
-    if (!paused && !briefing && !(coarse.matches && innerHeight > innerWidth)) {
+    if (!paused && !briefing && !sniper.scoped && !(coarse.matches && innerHeight > innerWidth)) {
       const fwd = has("KeyW", "ArrowUp") - has("KeyS", "ArrowDown") - jy;
       const side = has("KeyD", "ArrowRight") - has("KeyA", "ArrowLeft") + jx;
       if (driving) {
@@ -309,6 +325,9 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
     const ahead = driving ? 5 : 2, lift = (driving ? 1.6 : 1.8) + Math.max(0, max - reach) * 0.35;
     Vector3.LerpToRef(camera.position, target.set(at.x - sy * reach * flat, at.y + lift + Math.sin(pitch) * reach, at.z - cy * reach * flat), 1 - Math.exp(-dt * 12), camera.position);
     camera.setTarget(target.set(at.x + sy * ahead, at.y + (driving ? 0.4 : 1.6), at.z + cy * ahead));
+    const sn = story.current();
+    sniper.update(paused ? 0 : dt, camera, sn?.kind === "snipe", sn?.kind === "snipe" && !driving && dist(...sn.at!) < 6, story.active()?.id === "quiet-deal", player.position, id => story.available(id), paused || briefing);
+    player.setEnabled(!driving && !sniper.scoped);
     scene.render();
     frames++; time += raw; worst = Math.max(worst, raw);
     if (time > 500) {

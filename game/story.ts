@@ -1,6 +1,6 @@
 // Missions, people, dialogue and progress. Pure data and logic: no rendering imports.
 type XZ = [number, number];
-export type Step = { text: string; kind: "enterCar" | "interact" | "arrive"; at?: XZ; inCar?: boolean; prompt?: string; take?: boolean; drop?: boolean; board?: string; leave?: boolean };
+export type Step = { text: string; kind: "enterCar" | "interact" | "arrive" | "snipe"; at?: XZ; inCar?: boolean; prompt?: string; take?: boolean; drop?: boolean; board?: string; leave?: boolean };
 export type Mission = { id: string; title: string; giver: string; brief: string; reward: number; requires: string[]; friend?: number; limit?: number; steps: Step[] };
 export type Panel = { title: string; sub: string; text: string; options: { id: string; label: string }[] };
 
@@ -31,6 +31,10 @@ export const NPCS = [
     hi: ["Afternoon.", "Sit a while.", "Tide's turning."],
     a: ["Knees complain. I don't listen.", "The gulls are planning something.", "Nothing, very carefully.", "Behind the hotel, before it was a hotel.", "Used to be all nets and sheds.", "Walk with me sometime. Slowly."],
     secret: "My old net shed stood on the west side. Marked it for you." },
+  { id: "vex", name: "Vex", job: "Contact", at: [24, -34] as XZ, bio: "Keeps a bar open in a town that taxes it twice.", tip: [43, -40] as XZ,
+    hi: ["Keep your voice down.", "You're Rico's runner.", "Walk with me."],
+    a: ["Squeezed.", "Vantor's crew is collecting from every door.", "I run a bar. I'd like to keep running it.", "Above the bar. That's the problem.", "Pretty from the front.", "When Vantor's gone, drinks are on me."],
+    secret: "The lifeguard lookout sees the whole south lot. Marked." },
 ];
 const Q = ["How are you?", "What's happening around here?", "What do you do?", "Do you live around here?", "What do you think of this place?", "Want to hang out?"];
 
@@ -47,6 +51,8 @@ export const MISSIONS: Mission[] = [
     [use("Photograph the neon centre", [0, 0], "take a photo"), use("Photograph the west lot", [-31, -1], "take a photo"), use("Photograph the north promenade", [44, 40], "take a photo")], { requires: ["lost-property"] }),
   m("favour", "A Favour for a Friend", "theo", 220, "Marisol's holding bait for me. Fetch it, would you?",
     [use("Collect the bait from Marisol", [6, -15.4], "collect Theo's bait", { take: true }), use("Bring it to Theo", [43, 26], "hand over the bait", { drop: true })], { friend: 1 }),
+  m("quiet-deal", "The Quiet Deal", "vex", 600, "Cass Vantor is squeezing my bar. He meets his crew on the south lot. Take the lookout. Only Vantor, marked in red. A clean head shot pays extra. Hit anyone else and we're done.",
+    [use("Set up at the lookout", [43, -40], "set up the rifle"), { text: "Take out the marked target: Cass Vantor", kind: "snipe", at: [43, -40] }], { requires: ["first-delivery"] }),
   m("cruise", "Coastal Cruise", "theo", 400, "Drive me down the shore. South end, then all the way north.",
     [car, use("Pick up Theo", [43, 26], "help Theo aboard", { inCar: true, board: "Theo" }), go("Cruise to the south end", [42, -40]), go("Cruise to the north end", [42, 40], { leave: true })], { requires: ["favour"], friend: 2 }),
 ];
@@ -114,6 +120,18 @@ export function createStory(store: Store, notify: (text: string) => void) {
     holding: () => (active()?.steps.slice(0, save.active!.step) ?? []).reduce((h, s) => (s.take ? true : s.drop ? false : h), false),
     passenger: () => (active()?.steps.slice(0, save.active!.step) ?? []).reduce((p, s) => (s.board ?? (s.leave ? "" : p)), ""),
     clearTip() { tip = null; },
+    /** Resolves a shot during the sniper step. Only the named target can complete it. */
+    shot(hit: { role: string; head: boolean } | null): Panel | null {
+      const x = active();
+      if (!x || x.steps[save.active!.step].kind !== "snipe") return null;
+      if (!hit) { notify("Missed."); return null; }
+      if (hit.role === "civilian" || hit.role === "friend") { save.cash = Math.max(0, save.cash - 150); like(x.giver, -5); end(true); notify("You hit a bystander. Mission failed, -$150."); return null; }
+      if (hit.role !== "target") { notify("That's crew, not Vantor."); return null; }
+      if (hit.head) save.cash += 250;
+      this.advance(); notify(`Target down. +$${x.reward}${hit.head ? " and +$250 precision bonus" : ""}`);
+      return chat(x.giver, hit.head ? "One shot, clean. The bar's mine again. You'll hear from me." : "It's done. The bar breathes again. You'll hear from me.");
+    },
+    outOfAmmo() { if (active()?.steps[save.active!.step].kind === "snipe") { end(true); notify("Out of ammunition. Ask Vex to retry."); } },
     advance() {
       const x = active(); if (!x) return;
       if (++save.active!.step >= x.steps.length) {

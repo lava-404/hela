@@ -26,6 +26,12 @@ export function createAudio() {
       o.frequency.value = 880; g.gain.setValueAtTime(0.08, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
       o.connect(g).connect(master); o.start(); o.stop(t + 0.2);
     },
+    shot() {
+      if (!ctx) return;
+      const n = ctx.sampleRate / 4, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (n / 8));
+      const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = buf; g.gain.value = 0.35; s.connect(g).connect(master); s.start();
+    },
     thud() {
       if (!ctx) return;
       const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;

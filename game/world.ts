@@ -102,6 +102,13 @@ export function createWorld(scene: Scene, solids: { x: number; z: number; w: num
   deco(-36, -15, "#c7b3f0", CREAM); shops(-36, 12, "#ffb38a", "#3fb8af", PURPLE); hotel(36, -14, "#9fe0d6", CYAN, 3);
   hotel(36, 15, "#ffc2a8", PURPLE, 5); shops(-10, 36, "#f7e39b", "#b45cff", CYAN); deco(13, 36, "#ff9eb5", CREAM);
   for (const [x, z] of [[-9, -9], [9, -9], [-9, 9], [9, 9], [-36, -15], [-36, 12], [36, -14], [36, 15], [-10, 36], [13, 36]]) solids.push({ x, z, w: 10, d: 10 });
+  // One landmark per building so repeats of a type read differently.
+  box(7, 2.4, 0.3, -36, 7, 12, DARK); box(6, 0.35, 0.5, -36, 7.5, 12, "#ffe14d", true); box(4.5, 0.35, 0.5, -36, 6.6, 12, CYAN, true);
+  ring(4, -10, 7.4, 36, PINK).rotation.x = Math.PI / 2; cyl(0.3, 2.6, -10, 5.8, 36, DARK);
+  cyl(3, 2.4, -34, 14, -15, "#8d5a4a"); cyl(3.4, 1.2, -34, 15.8, -15, DARK, false, 0.2);
+  for (const o of [-2.6, 2.6]) { cyl(0.12, 2, 36 + o, 13, -14, CREAM); cyl(2.6, 0.7, 36 + o, 14.2, -14, o < 0 ? "#ff5c8a" : "#ffd166", false, 0.1); }
+  box(0.5, 9, 2.2, 41.3, 11, 15, DARK); for (let y = 8; y < 15; y += 1.4) box(0.6, 0.6, 1.4, 41.4, y, 15, PURPLE, true);
+  cyl(1.6, 5, 13, 14, 36, CREAM, false, 0.2); ring(2.4, 13, 13, 36, CYAN);
   // Skyline beyond the playable area.
   for (let i = 0; i < 11; i++) {
     const x = i < 6 ? -62 - (i % 3) * 7 : -40 + (i - 6) * 17, z = i < 6 ? -40 + i * 16 : (i % 2 ? 62 : -64), h = 16 + (i * 11) % 17;

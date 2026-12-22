@@ -31,3 +31,8 @@ Limitations: flat-shaded geometry without facade textures, no true reflections o
 Headless Chromium, software rendering, 960x540, Medium with life enabled: 276 draw calls (above the prototype's 150 target), 82 MB heap, about 4 FPS. Not measured on real hardware.
 
 Limitations: the run takes about 1-2 minutes; no mission can be failed yet (the state and `fail()` exist); traffic does not brake for pedestrians NPCs; NPCs share one outfit.
+
+## Stage 4.1
+Chase camera locked behind the car with a temporary mouse/swipe look; push-out collision so the car cannot wedge; visible package; pickup moved off the road; varied pedestrians, traffic and rooftops.
+
+Tested only in headless Chromium (software rendering): 280 draw calls and about 5 FPS on Medium desktop. Not tested on a real phone or GPU.

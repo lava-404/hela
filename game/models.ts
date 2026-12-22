@@ -1,6 +1,8 @@
 import { Scene } from "@babylonjs/core/scene";
 import { LoadAssetContainerAsync } from "@babylonjs/core/Loading/sceneLoader";
 import { AnimationGroup } from "@babylonjs/core/Animations/animationGroup";
+import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import "@babylonjs/core/Meshes/instancedMesh";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import "@babylonjs/core/Animations/animatable";
 import "@babylonjs/loaders/glTF/2.0";
@@ -12,12 +14,23 @@ function load(scene: Scene, name: string) {
   return m.get(name)! as ReturnType<typeof LoadAssetContainerAsync>;
 }
 
-export async function loadCharacter(scene: Scene, parent: TransformNode) {
-  const [body, lib, hair] = await Promise.all(["character", "anims", "hair"].map(n => load(scene, n)));
+export type Look = { female?: boolean; hair?: string; skin?: number[]; shirt?: number[]; legs?: number[] };
+const BASE = { skin: [0.55, 0.27, 0.16], shirt: [0.9, 0.08, 0.28], legs: [0.04, 0.07, 0.2] };
+export async function loadCharacter(scene: Scene, parent: TransformNode, look: Look = {}) {
+  const [body, lib, hair] = await Promise.all([look.female ? "female" : "character", "anims", look.hair ?? "hair"].map(n => load(scene, n)));
   const rigs = [body, hair].map(r => {
     const root = r.instantiateModelsToScene(n => n, false).rootNodes[0] as TransformNode; root.parent = parent;
     return new Map(root.getDescendants(false).map(n => [n.name, n]));
   });
+  // Outfits are vertex colours, so each recoloured person gets a private copy of the geometry.
+  if (look.shirt) for (const mesh of parent.getChildMeshes() as Mesh[]) {
+    const data = mesh.getVerticesData("color"); if (!data) continue;
+    const c = Float32Array.from(data), step = c.length / mesh.getTotalVertices();
+    for (let i = 0; i < c.length; i += step)
+      for (const k of ["skin", "shirt", "legs"] as const)
+        if (look[k] && BASE[k].every((v, j) => Math.abs(data[i + j] - v) < 0.03)) c.set(look[k]!, i);
+    mesh.makeGeometryUnique(); mesh.setVerticesData("color", c, false, step);
+  }
   const clips: [string, AnimationGroup][] = [];
   for (const g of lib.animationGroups) {
     for (const nodes of rigs) {
@@ -37,8 +50,8 @@ export async function loadCharacter(scene: Scene, parent: TransformNode) {
   };
 }
 
-export async function loadCar(scene: Scene, parent: TransformNode) {
-  const root = (await load(scene, "car")).instantiateModelsToScene(n => n, false).rootNodes[0] as TransformNode;
+export async function loadCar(scene: Scene, parent: TransformNode, model = "car") {
+  const root = (await load(scene, model)).instantiateModelsToScene(n => n, false).rootNodes[0] as TransformNode;
   root.parent = parent; root.scaling.scaleInPlace(1.7);
   return root.getDescendants(false).filter((n): n is TransformNode => n.name.startsWith("wheel")).map(node => {
     node.rotationQuaternion = null;

@@ -20,6 +20,12 @@ export function createAudio() {
       motor.frequency.setTargetAtTime(45 + Math.abs(speed) * 6, ctx.currentTime, 0.05);
       motorGain.gain.setTargetAtTime(on ? 0.12 : 0, ctx.currentTime, 0.1);
     },
+    beep() {
+      if (!ctx) return;
+      const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;
+      o.frequency.value = 880; g.gain.setValueAtTime(0.08, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      o.connect(g).connect(master); o.start(); o.stop(t + 0.2);
+    },
     thud() {
       if (!ctx) return;
       const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;

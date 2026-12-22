@@ -1,12 +1,14 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import type { Engine, Quality } from "../game/engine";
+import type { Panel } from "../game/story";
 
 export default function Game() {
   const root = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), stats = useRef<HTMLPreElement>(null);
   const game = useRef<Engine | null>(null);
   const [ready, setReady] = useState(false), [paused, setPaused] = useState(false);
   const [driving, setDriving] = useState(false), [showStats, setStats] = useState(false), [error, setError] = useState("");
+  const [panel, setPanel] = useState<Panel | null>(null);
   const [quality, setQuality] = useState<Quality>("medium");
 
   useEffect(() => {
@@ -15,7 +17,7 @@ export default function Game() {
     setQuality(q);
     import("../game/engine").then(({ createGame }) => {
       if (dead) return;
-      game.current = createGame(root.current!, canvas.current!, stats.current!, q, { paused: setPaused, driving: setDriving });
+      game.current = createGame(root.current!, canvas.current!, stats.current!, q, { paused: setPaused, driving: setDriving, panel: setPanel });
       setReady(true);
     }).catch(() => setError("The game couldn't start. Check that WebGL is enabled, then reload."));
     return () => { dead = true; game.current?.dispose(); game.current = null; };
@@ -24,12 +26,13 @@ export default function Game() {
   const btn = (code: string, label: string) => <button data-key={code}>{label}</button>;
   return <div className="game" ref={root}>
     <canvas ref={canvas} />
-    <div className="way"><i className="arrow">▲</i><span className="dist" /></div>
+    <div className="way"><svg className="arrow" viewBox="0 0 24 24" width="44" height="44"><path d="M12 1 22 13h-6v10H8V13H2Z" fill="#ffe14d" stroke="#241a3d" strokeWidth="1.5" /></svg><span className="dist" /></div>
     <div className="toast" aria-live="polite" />
-    <div className="brief"><h2>Rico</h2><p>A package is waiting across on the west side. Collect it and run it down to the promenade. Take your car.</p><p>Pays $500</p><button data-key="KeyE">Accept job</button></div>
+    {panel && <div className="brief" role="dialog" aria-label={panel.title}><h2>{panel.title}</h2><small>{panel.sub}</small><p>{panel.text}</p>
+      {panel.options.map(o => <button key={o.id} onClick={() => game.current?.choose(o.id)}>{o.label}</button>)}</div>}
     <div className="prompt" aria-live="polite" /><div className="flash" />
     {!ready && <p className="note">{error || "Loading the block…"}</p>}
-    <header><section><b className="title" /><span className="goal" /></section><b className="cash" /><button onClick={() => game.current?.setPaused(true)}>Pause</button></header>
+    <header><section><b className="title" /><span className="goal" /></section><b className="cash" /><button onClick={() => game.current?.journal()}>Journal</button><button onClick={() => game.current?.setPaused(true)}>Pause</button></header>
     <pre ref={stats} hidden={!showStats} />
     <p className="hint">{driving ? "WASD drive · Space handbrake · E exit" : "WASD move · Shift run · Space jump · E enter car"} · click to look</p>
     <div className="stick"><i /></div>

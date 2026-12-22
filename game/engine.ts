@@ -11,18 +11,18 @@ import { SceneInstrumentation } from "@babylonjs/core/Instrumentation/sceneInstr
 import "@babylonjs/core/Meshes/instancedMesh";
 import { createWorld } from "./world";
 import { createAudio } from "./audio";
-import { createMissions, MISSIONS } from "./missions";
+import { createStory, MISSIONS, NPCS, type Panel } from "./story";
 import { createLife } from "./life";
 import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
 import { loadCar, loadCharacter } from "./models";
 
 export type Quality = "low" | "medium" | "high";
-export type Engine = { reset(): void; setPaused(p: boolean): void; setQuality(q: Quality): void; dispose(): void };
+export type Engine = { choose(id: string): void; journal(): void; reset(): void; setPaused(p: boolean): void; setQuality(q: Quality): void; dispose(): void };
 type Box = { x: number; z: number; w: number; d: number };
 const LIMIT = 48;
 
 export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: HTMLElement, quality: Quality,
-  on: { paused(p: boolean): void; driving(d: boolean): void }): Engine {
+  on: { paused(p: boolean): void; driving(d: boolean): void; panel(p: Panel | null): void }): Engine {
   const engine = new B(canvas, quality !== "low");
   const scene = new Scene(engine);
   scene.clearColor = new Color4(1, 0.56, 0.5, 1);
@@ -72,7 +72,7 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   const clear = () => { keys.clear(); jx = jy = 0; stickId = lookId = -1; knob.style.transform = ""; };
   const setPaused = (p: boolean) => { paused = p; audio.mute(p); clear(); if (p && document.pointerLockElement) document.exitPointerLock(); on.paused(p); };
   const use = () => {
-    if (briefing) { brief(false); missions.start(mission); if (driving && missions.objective()?.kind === "enterCar") missions.advance(); return; }
+    if (briefing) return;
     const act = action(); if (act) { act.run(); return; }
     if (!driving) {
       if (Math.hypot(player.position.x - car.position.x, player.position.z - car.position.z) > 4) return;
@@ -87,36 +87,46 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
       }
     }
     fade(); on.driving(driving);
-    if (driving && missions.objective()?.kind === "enterCar") missions.advance();
+    if (driving && story.current()?.kind === "enterCar") story.advance();
   };
 
   const life = createLife(scene), mission = MISSIONS[0];
-  const contact = new TransformNode("contact", scene); contact.position.set(-3, 0, -26.5); contact.rotation.y = 1.4;
-  let contactAnim: Awaited<ReturnType<typeof loadCharacter>> | null = null;
-  loadCharacter(scene, contact, { hair: "buzz", skin: [0.3, 0.14, 0.07], shirt: [0.02, 0.45, 0.4], legs: [0.6, 0.55, 0.45] }).then(a => { contactAnim = a; }, failed);
+  const looks = [{ hair: "buzz", skin: [0.3, 0.14, 0.07], shirt: [0.02, 0.45, 0.4], legs: [0.6, 0.55, 0.45] }, { female: true, hair: "buns", shirt: [0.9, 0.45, 0.05] },
+    { hair: "hair", skin: [0.25, 0.11, 0.05], shirt: [0.95, 0.75, 0.05] }, { female: true, hair: "long", skin: [0.75, 0.45, 0.3], shirt: [0.3, 0.1, 0.7] }, { hair: "buzz", shirt: [0.75, 0.75, 0.7], legs: [0.1, 0.2, 0.3] }];
+  const people = NPCS.map((n, i) => {
+    const node = new TransformNode(n.id, scene); node.position.set(n.at[0], 0, n.at[1]);
+    const gem = box(0.28, 0.28, 0.28, 0, 2.7, 0, "#35f2e8", node); gem.rotation.set(0.78, 0, 0.78);
+    const p = { ...n, node, anim: null as Awaited<ReturnType<typeof loadCharacter>> | null };
+    loadCharacter(scene, node, looks[i]).then(a => { p.anim = a; }, failed);
+    return p;
+  });
   const marker = CreateCylinder("marker", { diameter: 1.2, height: 9, cap: 0, tessellation: 20, sideOrientation: 2 }, scene);
   const beam = new StandardMaterial("beam", scene); beam.disableLighting = true; beam.emissiveColor = new Color3(1, 0.85, 0.2); beam.alpha = 0.28; marker.material = beam;
   const $ = (c: string) => root.querySelector<HTMLElement>(c)!;
-  const ui = { title: $(".title"), goal: $(".goal"), cash: $(".cash"), arrow: $(".arrow"), dist: $(".dist"), way: $(".way"), toast: $(".toast"), brief: $(".brief") };
+  const ui = { title: $(".title"), goal: $(".goal"), cash: $(".cash"), arrow: $(".arrow"), dist: $(".dist"), way: $(".way"), toast: $(".toast") };
   const text = (el: HTMLElement, v: string) => { if (el.textContent !== v) el.textContent = v; };
-  let toastTime = 0, briefing = false;
+  let toastTime = 0, briefing = false, pulsed = "";
   const toast = (v: string) => { ui.toast.textContent = v; toastTime = 4; };
-  const missions = createMissions(m => toast(`Mission complete: ${m.title}  +$${m.reward}`));
-  const brief = (open: boolean) => { briefing = ui.brief.classList.toggle("open", open); if (open) { keys.clear(); if (document.pointerLockElement) { document.exitPointerLock(); } } };
-  const spot = (): [number, number] | null => {
-    const o = missions.objective();
-    if (!o) return missions.status(mission) === "available" ? [contact.position.x, contact.position.z] : null;
-    return o.at ?? [car.position.x, car.position.z];
+  let store: Storage | null = null; try { store = localStorage; } catch { /* blocked */ }
+  const story = createStory(store ?? { getItem: () => null, setItem: () => {} }, toast); story.resume();
+  const show = (p: Panel | null) => { briefing = !!p; on.panel(p); if (p) { keys.clear(); if (document.pointerLockElement) document.exitPointerLock(); } };
+  const choose = (id: string) => {
+    show(story.choose(id));
+    if (driving && story.current()?.kind === "enterCar") story.advance();
   };
+  const spot = (): [number, number] | null => story.current()?.at ?? (story.current() ? [car.position.x, car.position.z] : story.tip ?? (story.available("rico") ? NPCS[0].at : null));
   const dist = (x: number, z: number) => { const p = driving ? car.position : player.position; return Math.hypot(p.x - x, p.z - z); };
-  /** What E would do for the mission right now, if anything. */
+  const nearby = () => (driving ? undefined : people.find(n => n.node.isEnabled() && dist(n.at[0], n.at[1]) < 2.6));
+  /** What E would do right now, if anything. */
   const action = () => {
-    const o = missions.objective();
+    const o = story.current();
     if (o?.kind === "interact" && dist(...o.at!) < 4.5 && Math.abs(speed) < 2 && (!o.inCar || driving))
-      return { label: o.prompt!, run: () => { const first = o.at![0] < 0; missions.advance(); if (first) toast("Package collected. You are carrying it."); audio.thud(); } };
-    if (!driving && !o && dist(contact.position.x, contact.position.z) < 2.8)
-      return { label: "talk to Rico", run: () => missions.status(mission) === "completed" ? toast("Rico: Nice work. That delivery is done.") : brief(true) };
-    return null;
+      return { label: o.prompt!, run: () => {
+        if (o.prompt === "take a photo") { fade(); toast("Photo taken"); } else toast(o.take ? "Picked up. You are carrying it." : "Done");
+        story.advance(); audio.thud();
+      } };
+    const n = nearby();
+    return n ? { label: `talk to ${n.name}`, run: () => show(story.chat(n.id)) } : null;
   };
 
   // The package: waiting at the pickup, then held by the player until delivered.
@@ -127,8 +137,8 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   held.parent = player; held.position.set(0, 1.15, 0.42);
   const ring = CreateTorus("zone", { diameter: 5, thickness: 0.18, tessellation: 32 }, scene);
   const gold = new StandardMaterial("gold", scene); gold.disableLighting = true; gold.emissiveColor = new Color3(1, 0.85, 0.2); ring.material = gold;
-  for (const [x, z] of [...MISSIONS[0].objectives.flatMap(o => o.at ? [o.at] : []), [car.position.x, car.position.z]])
-    if (solids.some(b => Math.abs(x - b.x) < b.w / 2 + 2.5 && Math.abs(z - b.z) < b.d / 2 + 2.5)) console.error(`Blocked mission location ${x},${z}`);
+  for (const [x, z] of [...[...MISSIONS.flatMap(q => q.steps.flatMap(o => o.at && !NPCS.some(n => n.at[0] === o.at![0] && n.at[1] === o.at![1]) ? [o.at] : [])), ...NPCS.map(n => n.at)], [car.position.x, car.position.z]])
+    if (solids.some(b => Math.abs(x - b.x) < b.w / 2 + 0.4 && Math.abs(z - b.z) < b.d / 2 + 0.4)) console.error(`Blocked mission location ${x},${z}`);
   // Push the car out of whatever it overlaps instead of rejecting the move, so it can never wedge.
   const resolve = () => {
     const c = car.position, s = Math.sin(car.rotation.y), k = Math.cos(car.rotation.y), r = 1.1, edge = LIMIT - r;
@@ -159,14 +169,15 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   const abort = new AbortController(), o = { signal: abort.signal };
   const press = (code: string) => { if (paused) return; audio.start(); audio.mute(false); if (code === "KeyE") use(); else keys.add(code); };
   addEventListener("keydown", e => {
-    if (e.code === "Escape") { if (!e.repeat) setPaused(!paused); return; }
+    if (e.code === "Escape") { if (!e.repeat) { if (briefing) show(null); else setPaused(!paused); } return; }
+    if (e.code === "KeyJ" && !e.repeat && !paused) { show(briefing ? null : story.journal()); return; }
     if (e.code === "Space") e.preventDefault();
     if (!e.repeat) press(e.code);
   }, o);
   addEventListener("keyup", e => keys.delete(e.code), o);
   addEventListener("blur", () => setPaused(true), o);
   document.addEventListener("visibilitychange", () => { if (document.hidden) setPaused(true); }, o);
-  document.addEventListener("pointerlockchange", () => { if (!document.pointerLockElement && !paused) setPaused(true); }, o);
+  document.addEventListener("pointerlockchange", () => { if (!document.pointerLockElement && !paused && !briefing) setPaused(true); }, o);
   const look = (dx: number, dy: number) => { lookIdle = 0; if (driving) orbit = Math.max(-2.6, Math.min(2.6, orbit + dx * 0.004)); else yaw += dx * 0.005; pitch = Math.min(1.1, Math.max(0.1, pitch + dy * 0.004)); };
   const moveStick = (e: PointerEvent) => {
     const r = stick.getBoundingClientRect(), h = r.width / 2;
@@ -247,7 +258,16 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
     }
     if (!paused) {
       clock += dt; cooldown -= dt; world.update(clock);
-      life.update(dt, driving ? [car.position] : [car.position, player.position]); contactAnim?.("Idle", dt);
+      life.update(dt, driving ? [car.position] : [car.position, player.position]);
+      if (!briefing) story.tick(dt);
+      const riding = story.passenger();
+      for (const n of people) {
+        n.node.setEnabled(n.name !== riding); n.anim?.("Idle", dt);
+        if (dist(n.at[0], n.at[1]) < 6) n.node.rotation.y = Math.atan2((driving ? car : player).position.x - n.at[0], (driving ? car : player).position.z - n.at[1]);
+      }
+      const step = story.current();
+      if (step?.kind === "arrive" && driving && dist(...step.at!) < 5) { story.advance(); audio.beep(); }
+      if (story.tip && dist(...story.tip) < 5) { story.clearTip(); toast("You found the spot."); }
       if ((toastTime -= dt) <= 0) text(ui.toast, "");
       spin += speed * dt / 0.5;
       for (const w of wheels) w.node.rotation.set(spin, w.front ? -steer * 0.45 : 0, 0);
@@ -255,21 +275,21 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
     }
     audio.drive(driving, speed);
     const near = !driving && Math.hypot(player.position.x - car.position.x, player.position.z - car.position.z) <= 4;
-    const act = action(), to = spot(), m = missions.active();
-    text(ui.title, m?.title ?? (missions.status(mission) === "completed" ? "Free roam" : "Meet your contact"));
-    text(ui.goal, m ? `${missions.step + 1}/${m.objectives.length} · ${missions.objective()!.text}${missions.step === 2 ? " · 📦 carrying package" : ""}` : missions.status(mission) === "completed" ? `${mission.title}: completed` : "Talk to Rico");
-    text(ui.cash, `$${missions.cash}`);
+    const act = action(), to = spot(), q = story.active(), o = story.current();
+    text(ui.title, q?.title ?? "Free roam");
+    text(ui.goal, q ? `${story.step + 1}/${q.steps.length} · ${o!.text}${q.limit ? ` · ${Math.ceil(story.timeLeft)}s` : ""}${story.holding() ? " · 📦" : ""}${story.passenger() ? ` · 🧍 ${story.passenger()} aboard` : ""}` : "Talk to people · J for journal");
+    text(ui.cash, `$${story.cash}`);
     marker.setEnabled(!!to && dist(...to) > 8); ui.way.hidden = !to;
-    const at2 = missions.objective()?.at;
+    const at2 = o?.at;
     ring.setEnabled(!!at2); if (at2) ring.position.set(at2[0], 0.15, at2[1]);
-    const waiting = !!m && missions.step < 2;
-    crate.setEnabled(waiting); held.setEnabled(!!m && missions.step === 2);
-    const pick = MISSIONS[0].objectives[1].at!;
-    crate.position.set(pick[0], 0.6 + Math.sin(clock * 2) * 0.12, pick[1]); crate.rotation.y = clock * 0.8;
+    crate.setEnabled(!!o?.take); held.setEnabled(story.holding());
+    if (o?.take) { crate.position.set(o.at![0], 0.6 + Math.sin(clock * 2) * 0.12, o.at![1]); crate.rotation.y = clock * 0.8; }
     if (to) {
       marker.position.set(to[0], 3.5, to[1]);
-      const p = driving ? car.position : player.position;
-      ui.arrow.style.transform = `rotate(${Math.atan2(to[0] - p.x, to[1] - p.z) - yaw}rad)`; text(ui.dist, `${Math.round(dist(...to))} m`);
+      const p = driving ? car.position : player.position, d = dist(...to), id = to.join();
+      ui.arrow.style.transform = `rotate(${Math.atan2(to[0] - p.x, to[1] - p.z) - yaw}rad)`; text(ui.dist, `${Math.round(d)} m`);
+      ui.way.classList.toggle("close", d < 14);
+      if (d < 14 && pulsed !== id) { pulsed = id; audio.beep(); }
     }
     const msg = paused || briefing ? "" : act ? `${coarse.matches ? "Tap Use" : "Press E"} to ${act.label}` : near ? (coarse.matches ? "Tap Use to drive" : "Press E to drive") : driving ? `${Math.round(Math.abs(speed) * 3.6)} km/h` : "";
     if (prompt.textContent !== msg) prompt.textContent = msg;
@@ -297,5 +317,5 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
       frames = time = worst = 0;
     }
   });
-  return { reset() { missions.reset(); brief(false); toast("Progress reset"); }, setPaused, setQuality, dispose() { abort.abort(); audio.dispose(); if (document.pointerLockElement) document.exitPointerLock(); inst.dispose(); scene.dispose(); engine.dispose(); } };
+  return { choose, journal: () => show(story.journal()), reset() { story.reset(); show(null); toast("Progress reset"); }, setPaused, setQuality, dispose() { abort.abort(); audio.dispose(); if (document.pointerLockElement) document.exitPointerLock(); inst.dispose(); scene.dispose(); engine.dispose(); } };
 }

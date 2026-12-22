@@ -36,3 +36,8 @@ Limitations: the run takes about 1-2 minutes; no mission can be failed yet (the 
 Chase camera locked behind the car with a temporary mouse/swipe look; push-out collision so the car cannot wedge; visible package; pickup moved off the road; varied pedestrians, traffic and rooftops.
 
 Tested only in headless Chromium (software rendering): 280 draw calls and about 5 FPS on Medium desktop. Not tested on a real phone or GPU.
+
+## Stage 5
+Seven missions from four of five named characters (Rico, Marisol, June, Theo; Dev is a passenger and friend), authored dialogue, four friendship levels, a journal (J or the Journal button) and a rotating direction arrow. Stage 4 saves upgrade in place. Story data lives in `game/story.ts`.
+
+Tested: logic script (save migration, all missions completed by advancing steps, no repeat-chat points) and a headless touch-viewport conversation, accept, journal and abandon flow. Not tested: driving each new route, the time limit, or any real device.

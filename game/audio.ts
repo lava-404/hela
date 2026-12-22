@@ -1,0 +1,33 @@
+// Synthesised ambience and engine note, so there are no audio files to download.
+export function createAudio() {
+  let ctx: AudioContext | null = null, motor: OscillatorNode, motorGain: GainNode, master: GainNode;
+  const start = () => {
+    if (ctx) return;
+    ctx = new AudioContext(); master = ctx.createGain(); master.connect(ctx.destination);
+    motor = ctx.createOscillator(); motor.type = "sawtooth"; motorGain = ctx.createGain(); motorGain.gain.value = 0;
+    const f = ctx.createBiquadFilter(); f.frequency.value = 400;
+    motor.connect(f).connect(motorGain).connect(master); motor.start();
+    const buf = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.sin(Math.PI * i / d.length);
+    const surf = ctx.createBufferSource(); surf.buffer = buf; surf.loop = true;
+    const lp = ctx.createBiquadFilter(); lp.frequency.value = 500;
+    const g = ctx.createGain(); g.gain.value = 0.08; surf.connect(lp).connect(g).connect(master); surf.start();
+  };
+  return {
+    start,
+    drive(on: boolean, speed: number) {
+      if (!ctx) return;
+      motor.frequency.setTargetAtTime(45 + Math.abs(speed) * 6, ctx.currentTime, 0.05);
+      motorGain.gain.setTargetAtTime(on ? 0.12 : 0, ctx.currentTime, 0.1);
+    },
+    thud() {
+      if (!ctx) return;
+      const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;
+      o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.2);
+      g.gain.setValueAtTime(0.4, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+      o.connect(g).connect(master); o.start(); o.stop(t + 0.26);
+    },
+    mute(m: boolean) { if (ctx) void (m ? ctx.suspend() : ctx.resume()); },
+    dispose() { void ctx?.close(); ctx = null; },
+  };
+}

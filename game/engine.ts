@@ -1,7 +1,6 @@
 import { Engine as B } from "@babylonjs/core/Engines/engine";
 import { Scene } from "@babylonjs/core/scene";
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
-import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
@@ -22,11 +21,9 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   on: { paused(p: boolean): void; driving(d: boolean): void }): Engine {
   const engine = new B(canvas, quality !== "low");
   const scene = new Scene(engine);
-  scene.clearColor = new Color4(0.98, 0.55, 0.48, 1);
-  scene.fogMode = Scene.FOGMODE_LINEAR; scene.fogColor = new Color3(0.98, 0.55, 0.48);
+  scene.clearColor = new Color4(1, 0.56, 0.5, 1);
+  scene.fogMode = Scene.FOGMODE_LINEAR; scene.fogColor = new Color3(0.93, 0.5, 0.55);
   scene.fogStart = 60; scene.fogEnd = 160;
-  const light = new HemisphericLight("sun", new Vector3(-0.5, 1, 0.3), scene);
-  light.diffuse = new Color3(1, 0.85, 0.75); light.groundColor = new Color3(0.35, 0.2, 0.5);
   const camera = new FreeCamera("cam", new Vector3(0, 5, -10), scene);
 
   const mats = new Map<string, StandardMaterial>();
@@ -47,8 +44,8 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   const car = new TransformNode("car", scene); car.position.set(5, 0, -23.5); car.rotation.y = Math.PI / 2;
   let wheels: Awaited<ReturnType<typeof loadCar>> = [], animate: Awaited<ReturnType<typeof loadCharacter>> | null = null, spin = 0;
   const failed = () => { stats.hidden = false; stats.textContent = "A model failed to load. Reload the page."; };
-  loadCar(scene, car).then(w => { wheels = w; }, failed);
-  loadCharacter(scene, player).then(a => { animate = a; }, failed);
+  loadCar(scene, car).then(w => { wheels = w; car.getChildMeshes().forEach(m => world.addCaster(m)); }, failed);
+  loadCharacter(scene, player).then(a => { animate = a; player.getChildMeshes().forEach(m => world.addCaster(m)); }, failed);
   const tail = new StandardMaterial("tail", scene); tail.diffuseColor = Color3.Black();
   for (const x of [-0.6, 0.6]) box(0.35, 0.12, 0.06, x, 0.85, -2.2, "#000000", car).material = tail;
   mats.forEach(m => m.freeze());
@@ -136,7 +133,7 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   const setQuality = (q: Quality) => {
     const ratio = Math.min(devicePixelRatio, q === "high" ? 2 : q === "medium" ? 1.25 : 0.75);
     engine.setHardwareScalingLevel(1 / ratio);
-    scene.fogEnd = q === "low" ? 110 : 160; camera.maxZ = 200; world.setDetail(q !== "low");
+    scene.fogEnd = q === "low" ? 110 : 160; camera.maxZ = 200; world.setQuality(q);
   };
   setQuality(quality);
   const has = (a: string, b: string) => (keys.has(a) || keys.has(b) ? 1 : 0);

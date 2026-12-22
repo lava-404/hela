@@ -1,0 +1,1 @@
+All CC0 1.0. Character and hair base: Universal Base Characters, Quaternius (clothing is vertex paint added here). Animations: Universal Animation Library, Quaternius. Car: Car Kit (sedan-sports), Kenney.

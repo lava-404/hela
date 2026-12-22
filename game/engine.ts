@@ -9,6 +9,8 @@ import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { SceneInstrumentation } from "@babylonjs/core/Instrumentation/sceneInstrumentation";
 import "@babylonjs/core/Meshes/instancedMesh";
+import { createWorld } from "./world";
+import { createAudio } from "./audio";
 
 export type Quality = "low" | "medium" | "high";
 export type Engine = { setPaused(p: boolean): void; setQuality(q: Quality): void; dispose(): void };
@@ -38,38 +40,33 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
     return m;
   };
 
-  box(200, 1, 200, 0, -0.5, 0, "#d9b48f");          // sand
-  box(30, 0.1, 200, 75, 0, 0, "#2a9d9f");           // sea
-  box(60, 0.04, 60, 0, 0.02, 0, "#c9a7b8");         // sidewalk
-  for (const s of [-1, 1]) {                        // road loop
-    box(52, 0.04, 9, 0, 0.05, s * 21.5, "#3b3347");
-    box(9, 0.04, 34, s * 21.5, 0.05, 0, "#3b3347");
-  }
   const solids: Box[] = [];
-  const hues = ["#f48fb1", "#80cbc4", "#ffd59e", "#b39ddb"];
-  const spots = [[-9, -9], [9, -9], [-9, 9], [9, 9], [-36, -15], [-36, 12], [36, -14], [36, 15], [-10, 36], [13, 36]];
-  spots.forEach(([x, z], i) => {
-    const h = 6 + (i * 7) % 9;
-    box(10, h, 10, x, h / 2, z, hues[i % 4]);
-    box(10.6, 0.5, 10.6, x, h, z, "#fff3e0");
-    box(10.2, 0.3, 10.2, x, 3, z, "#4dd0e1");
-    solids.push({ x, z, w: 10, d: 10 });
-  });
-  const trunk = box(0.5, 6, 0.5, 0, -20, 0, "#8d5a4a"), leaf = box(4, 0.2, 0.9, 0, -20, 0, "#1f7a5c");
-  for (let i = 0; i < 12; i++) {
-    const x = -27.5 + (i % 6) * 11, z = i < 6 ? -28 : 28;
-    trunk.createInstance("t").position.set(x, 3, z);
-    for (let k = 0; k < 3; k++) { const l = leaf.createInstance("l"); l.position.set(x, 6, z); l.rotation.y = k * Math.PI / 3; }
-    solids.push({ x, z, w: 0.5, d: 0.5 });
-  }
-
+  const world = createWorld(scene, solids), audio = createAudio();
   const player = new TransformNode("player", scene); player.position.set(0, 0, -28);
-  box(0.8, 0.9, 0.5, 0, 1.15, 0, "#ff5c8a", player); box(0.5, 0.5, 0.5, 0, 1.9, 0, "#c98a6a", player);
-  box(0.7, 0.7, 0.4, 0, 0.35, 0, "#263159", player);
+  // Jointed character: limbs hang from pivots so they can swing.
+  const pivot = (x: number, y: number, z: number, parent: TransformNode) => { const n = new TransformNode("j", scene); n.position.set(x, y, z); n.parent = parent; return n; };
+  const body = pivot(0, 0, 0, player);
+  box(0.7, 0.85, 0.4, 0, 1.3, 0, "#ff5c8a", body); box(0.3, 0.8, 0.42, 0, 1.3, 0, "#fff3e0", body);
+  box(0.45, 0.45, 0.45, 0, 1.98, 0, "#c98a6a", body); box(0.5, 0.16, 0.5, 0, 2.24, -0.02, "#2b1b17", body);
+  const legs = [-0.19, 0.19].map(x => { const j = pivot(x, 0.9, 0, body); box(0.27, 0.9, 0.3, 0, -0.45, 0, "#263159", j); return j; });
+  const arms = [-0.47, 0.47].map(x => { const j = pivot(x, 1.65, 0, body); box(0.2, 0.75, 0.22, 0, -0.36, 0, "#ff5c8a", j); return j; });
   const car = new TransformNode("car", scene); car.position.set(5, 0, -23.5); car.rotation.y = Math.PI / 2;
-  box(2.2, 0.7, 4.4, 0, 0.75, 0, "#20c9c3", car); box(1.9, 0.6, 1.8, 0, 1.4, -0.3, "#fff3e0", car);
-  for (const x of [-1.1, 1.1]) for (const z of [-1.4, 1.4]) box(0.3, 0.7, 0.7, x, 0.4, z, "#171421", car);
+  const shell = pivot(0, 0, 0, car);
+  box(2.2, 0.5, 4.5, 0, 0.7, 0, "#20c9c3", shell); box(2.1, 0.25, 1.5, 0, 1.05, 1.45, "#20c9c3", shell);
+  box(2.24, 0.1, 4.54, 0, 0.72, 0, "#fff3e0", shell); box(1.85, 0.55, 0.12, 0, 1.3, 0.65, "#355c7d", shell).rotation.x = -0.5;
+  box(1.9, 0.35, 1.5, 0, 1.1, -0.5, "#4a3b5c", shell); box(2.1, 0.3, 0.8, 0, 1.05, -1.8, "#20c9c3", shell);
+  for (const x of [-0.7, 0.7]) box(0.45, 0.18, 0.08, x, 0.8, 2.28, "#fff7c2", shell);
+  const tail = new StandardMaterial("tail", scene); tail.diffuseColor = Color3.Black();
+  for (const x of [-0.7, 0.7]) box(0.5, 0.18, 0.08, x, 0.8, -2.28, "#000000", shell).material = tail;
+  const wheels = [[-1.1, 1.45], [1.1, 1.45], [-1.1, -1.45], [1.1, -1.45]].map(([x, z]) => {
+    const steer = pivot(x, 0.42, z, car), spin = pivot(0, 0, 0, steer);
+    box(0.32, 0.8, 0.5, 0, 0, 0, "#171421", spin); box(0.32, 0.5, 0.8, 0, 0, 0, "#171421", spin); box(0.36, 0.3, 0.3, 0, 0, 0, "#fff3e0", spin);
+    return { steer, spin, front: z > 0 };
+  });
   mats.forEach(m => m.freeze());
+  const prompt = root.querySelector<HTMLElement>(".prompt")!, flash = root.querySelector<HTMLElement>(".flash")!;
+  let steer = 0, stride = 0, clock = 0, cooldown = 0;
+  const fade = () => flash.animate([{ opacity: 0.8 }, { opacity: 0 }], { duration: 350 });
 
   const hit = (x: number, z: number, r: number) => {
     if (Math.abs(x) > LIMIT || Math.abs(z) > LIMIT) return true;
@@ -89,7 +86,7 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   const keys = new Set<string>();
   let driving = false, paused = false, speed = 0, vy = 0, yaw = 0, pitch = 0.35, jx = 0, jy = 0, stickId = -1, lookId = -1, lx = 0, ly = 0;
   const clear = () => { keys.clear(); jx = jy = 0; stickId = lookId = -1; knob.style.transform = ""; };
-  const setPaused = (p: boolean) => { paused = p; clear(); if (p && document.pointerLockElement) document.exitPointerLock(); on.paused(p); };
+  const setPaused = (p: boolean) => { paused = p; audio.mute(p); clear(); if (p && document.pointerLockElement) document.exitPointerLock(); on.paused(p); };
   const use = () => {
     if (!driving) {
       if (Math.hypot(player.position.x - car.position.x, player.position.z - car.position.z) > 4) return;
@@ -103,12 +100,12 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
         player.position.set(x, 0, z); player.setEnabled(true); driving = false; speed = 0; break;
       }
     }
-    on.driving(driving);
+    fade(); on.driving(driving);
   };
 
   const stick = root.querySelector<HTMLElement>(".stick")!, knob = stick.firstElementChild as HTMLElement;
   const abort = new AbortController(), o = { signal: abort.signal };
-  const press = (code: string) => { if (paused) return; if (code === "KeyE") use(); else keys.add(code); };
+  const press = (code: string) => { if (paused) return; audio.start(); audio.mute(false); if (code === "KeyE") use(); else keys.add(code); };
   addEventListener("keydown", e => {
     if (e.code === "Escape") { if (!e.repeat) setPaused(!paused); return; }
     if (e.code === "Space") e.preventDefault();
@@ -126,6 +123,7 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
     knob.style.transform = `translate(${jx * h * 0.6}px, ${jy * h * 0.6}px)`;
   };
   root.addEventListener("pointerdown", e => {
+    audio.start();
     const t = e.target as HTMLElement, key = t.dataset.key;
     if (key) { t.setPointerCapture(e.pointerId); press(key); }
     else if (stick.contains(t)) { stickId = e.pointerId; stick.setPointerCapture(stickId); moveStick(e); }
@@ -150,7 +148,7 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   const setQuality = (q: Quality) => {
     const ratio = Math.min(devicePixelRatio, q === "high" ? 2 : q === "medium" ? 1.25 : 0.75);
     engine.setHardwareScalingLevel(1 / ratio);
-    scene.fogEnd = q === "low" ? 110 : 160; camera.maxZ = scene.fogEnd;
+    scene.fogEnd = q === "low" ? 110 : 160; camera.maxZ = 200; world.setDetail(q !== "low");
   };
   setQuality(quality);
   const has = (a: string, b: string) => (keys.has(a) || keys.has(b) ? 1 : 0);
@@ -164,13 +162,19 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
       const fwd = has("KeyW", "ArrowUp") - has("KeyS", "ArrowDown") - jy;
       const side = has("KeyD", "ArrowRight") - has("KeyA", "ArrowLeft") + jx;
       if (driving) {
-        speed += Math.max(-1, Math.min(1, fwd)) * (fwd * speed < 0 ? 28 : 12) * dt;
+        speed += Math.max(-1, Math.min(1, fwd)) * (fwd * speed < 0 ? 30 : 15) * dt;
+        const braking = keys.has("Space") || fwd * speed < 0;
+        tail.emissiveColor.set(braking ? 1 : 0.3, 0.02, 0.05);
+        steer += (Math.max(-1, Math.min(1, side)) - steer) * Math.min(1, dt * 8);
         speed *= Math.exp(-(keys.has("Space") ? 3 : 0.6) * dt);
         speed = Math.max(-7, Math.min(22, speed));
-        const turn = Math.max(-1, Math.min(1, side)) * Math.max(-1, Math.min(1, speed / 7)) * 1.8 * dt;
+        const turn = steer * Math.max(-1, Math.min(1, speed / 6)) * (2.1 - Math.abs(speed) / 40) * dt;
         const a = car.rotation.y + turn;
         const x = car.position.x + Math.sin(a) * speed * dt, z = car.position.z + Math.cos(a) * speed * dt;
-        if (carHit(x, z, a)) speed *= -0.25;
+        if (carHit(x, z, a)) {
+          if (Math.abs(speed) > 4 && cooldown <= 0) { audio.thud(); fade(); cooldown = 0.6; }
+          speed *= -0.25;
+        }
         else { car.position.x = x; car.position.z = z; car.rotation.y = a; yaw += turn; }
         if (lookId < 0 && !document.pointerLockElement) yaw += Math.atan2(Math.sin(a - yaw), Math.cos(a - yaw)) * Math.min(1, dt * 3);
       } else {
@@ -179,17 +183,33 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
         const p = player.position;
         if (!hit(p.x + mx, p.z, 0.45) && !nearCar(p.x + mx, p.z, 0.4)) p.x += mx;
         if (!hit(p.x, p.z + mz, 0.45) && !nearCar(p.x, p.z + mz, 0.4)) p.z += mz;
+        const moving = dt > 0 ? Math.hypot(mx, mz) / dt : 0;
+        stride += moving * dt * 2;
+        const swing = p.y > 0 ? 0 : Math.sin(stride) * Math.min(1, moving / 8);
+        legs.forEach((l, i) => l.rotation.x = p.y > 0 ? -0.6 + i : swing * (i ? -1 : 1));
+        arms.forEach((a, i) => a.rotation.x = p.y > 0 ? -2.3 : swing * (i ? 1 : -1) + Math.sin(clock * 2) * 0.04);
+        body.position.y = Math.abs(swing) * 0.08; body.rotation.x = moving > 6 ? 0.18 : 0;
         if (mx || mz) player.rotation.y = Math.atan2(mx, mz);
         if (keys.has("Space") && p.y === 0) vy = 6;
         vy -= 18 * dt; p.y = Math.max(0, p.y + vy * dt); if (p.y === 0) vy = 0;
       }
     }
-    const at = driving ? car.position : player.position, max = driving ? 11 : 7;
+    if (!paused) {
+      clock += dt; cooldown -= dt; world.update(clock);
+      for (const w of wheels) { w.spin.rotation.x += speed * dt / 0.4; if (w.front) w.steer.rotation.y = steer * 0.45; }
+      shell.rotation.z = steer * speed * 0.003;
+      if (!driving) tail.emissiveColor.set(0.3, 0.02, 0.05);
+    }
+    audio.drive(driving, speed);
+    const near = !driving && Math.hypot(player.position.x - car.position.x, player.position.z - car.position.z) <= 4;
+    const msg = paused ? "" : near ? (coarse.matches ? "Tap Enter to drive" : "Press E to drive") : driving ? `${Math.round(Math.abs(speed) * 3.6)} km/h` : "";
+    if (prompt.textContent !== msg) prompt.textContent = msg;
+    const at = driving ? car.position : player.position, max = driving ? 9 + Math.abs(speed) / 6 : 7;
     target.set(at.x, at.y + 1.8, at.z);
     let d = 1;
     for (; d < max; d += 0.25) if (hit(at.x - Math.sin(yaw) * d * Math.cos(pitch), at.z - Math.cos(yaw) * d * Math.cos(pitch), 0.3)) break;
-    camera.position.set(at.x - Math.sin(yaw) * d * Math.cos(pitch), target.y + Math.sin(pitch) * d, at.z - Math.cos(yaw) * d * Math.cos(pitch));
-    camera.setTarget(target);
+    Vector3.LerpToRef(camera.position, target.set(at.x - Math.sin(yaw) * d * Math.cos(pitch), target.y + Math.sin(pitch) * d, at.z - Math.cos(yaw) * d * Math.cos(pitch)), 1 - Math.exp(-dt * 14), camera.position);
+    camera.setTarget(target.set(at.x, at.y + 1.8, at.z));
     scene.render();
     frames++; time += raw; worst = Math.max(worst, raw);
     if (time > 500) {
@@ -198,5 +218,5 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
       frames = time = worst = 0;
     }
   });
-  return { setPaused, setQuality, dispose() { abort.abort(); if (document.pointerLockElement) document.exitPointerLock(); inst.dispose(); scene.dispose(); engine.dispose(); } };
+  return { setPaused, setQuality, dispose() { abort.abort(); audio.dispose(); if (document.pointerLockElement) document.exitPointerLock(); inst.dispose(); scene.dispose(); engine.dispose(); } };
 }

@@ -24,6 +24,7 @@ export default function Game() {
   const btn = (code: string, label: string) => <button data-key={code}>{label}</button>;
   return <div className="game" ref={root}>
     <canvas ref={canvas} />
+    <div className="prompt" aria-live="polite" /><div className="flash" />
     {!ready && <p className="note">{error || "Loading the block…"}</p>}
     <header><span>{driving ? "Driving" : "On foot"}</span><button onClick={() => game.current?.setPaused(true)}>Pause</button></header>
     <pre ref={stats} hidden={!showStats} />

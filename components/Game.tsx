@@ -26,7 +26,7 @@ export default function Game() {
     <canvas ref={canvas} />
     <div className="way"><i className="arrow">▲</i><span className="dist" /></div>
     <div className="toast" aria-live="polite" />
-    <div className="brief"><h2>Rico</h2><p>A package is waiting on the far corner of the block. Collect it and run it down to the promenade. Take your car.</p><p>Pays $500</p><button data-key="KeyE">Accept job</button></div>
+    <div className="brief"><h2>Rico</h2><p>A package is waiting across on the west side. Collect it and run it down to the promenade. Take your car.</p><p>Pays $500</p><button data-key="KeyE">Accept job</button></div>
     <div className="prompt" aria-live="polite" /><div className="flash" />
     {!ready && <p className="note">{error || "Loading the block…"}</p>}
     <header><section><b className="title" /><span className="goal" /></section><b className="cash" /><button onClick={() => game.current?.setPaused(true)}>Pause</button></header>

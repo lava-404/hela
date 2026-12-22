@@ -4,10 +4,10 @@ export type Mission = { id: string; title: string; brief: string; reward: number
 export type Status = "locked" | "available" | "active" | "completed" | "failed";
 export const MISSIONS: Mission[] = [{
   id: "first-delivery", title: "The First Delivery", reward: 500, requires: [],
-  brief: "Rico here. A package is waiting on the far corner of the block. Collect it and run it down to the promenade. Take your car.",
+  brief: "Rico here. A package is waiting across on the west side. Collect it and run it down to the promenade. Take your car.",
   objectives: [
     { text: "Get into your car", kind: "enterCar" },
-    { text: "Collect the package", kind: "interact", at: [-21.5, 21.5], prompt: "collect the package" },
+    { text: "Collect the package", kind: "interact", at: [-31, -1], prompt: "collect the package" },
     { text: "Deliver to the promenade", kind: "interact", at: [41, 0], inCar: true, prompt: "deliver the package" },
   ],
 }];

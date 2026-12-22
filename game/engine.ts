@@ -10,10 +10,13 @@ import { SceneInstrumentation } from "@babylonjs/core/Instrumentation/sceneInstr
 import "@babylonjs/core/Meshes/instancedMesh";
 import { createWorld } from "./world";
 import { createAudio } from "./audio";
+import { createMissions, MISSIONS } from "./missions";
+import { createLife } from "./life";
+import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
 import { loadCar, loadCharacter } from "./models";
 
 export type Quality = "low" | "medium" | "high";
-export type Engine = { setPaused(p: boolean): void; setQuality(q: Quality): void; dispose(): void };
+export type Engine = { reset(): void; setPaused(p: boolean): void; setQuality(q: Quality): void; dispose(): void };
 type Box = { x: number; z: number; w: number; d: number };
 const LIMIT = 48;
 
@@ -73,6 +76,8 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   const clear = () => { keys.clear(); jx = jy = 0; stickId = lookId = -1; knob.style.transform = ""; };
   const setPaused = (p: boolean) => { paused = p; audio.mute(p); clear(); if (p && document.pointerLockElement) document.exitPointerLock(); on.paused(p); };
   const use = () => {
+    if (briefing) { brief(false); missions.start(mission); if (driving && missions.objective()?.kind === "enterCar") missions.advance(); return; }
+    const act = action(); if (act) { act.run(); return; }
     if (!driving) {
       if (Math.hypot(player.position.x - car.position.x, player.position.z - car.position.z) > 4) return;
       driving = true; player.setEnabled(false); yaw = car.rotation.y;
@@ -86,6 +91,36 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
       }
     }
     fade(); on.driving(driving);
+    if (driving && missions.objective()?.kind === "enterCar") missions.advance();
+  };
+
+  const life = createLife(scene), mission = MISSIONS[0];
+  const contact = new TransformNode("contact", scene); contact.position.set(-3, 0, -26.5); contact.rotation.y = 1.4;
+  let contactAnim: Awaited<ReturnType<typeof loadCharacter>> | null = null;
+  loadCharacter(scene, contact).then(a => { contactAnim = a; }, failed);
+  const marker = CreateCylinder("marker", { diameter: 2.4, height: 7, cap: 0, tessellation: 20, sideOrientation: 2 }, scene);
+  const beam = new StandardMaterial("beam", scene); beam.disableLighting = true; beam.emissiveColor = new Color3(1, 0.85, 0.2); beam.alpha = 0.28; marker.material = beam;
+  const $ = (c: string) => root.querySelector<HTMLElement>(c)!;
+  const ui = { title: $(".title"), goal: $(".goal"), cash: $(".cash"), arrow: $(".arrow"), dist: $(".dist"), way: $(".way"), toast: $(".toast"), brief: $(".brief") };
+  const text = (el: HTMLElement, v: string) => { if (el.textContent !== v) el.textContent = v; };
+  let toastTime = 0, briefing = false;
+  const toast = (v: string) => { ui.toast.textContent = v; toastTime = 4; };
+  const missions = createMissions(m => toast(`Mission complete: ${m.title}  +$${m.reward}`));
+  const brief = (open: boolean) => { briefing = ui.brief.classList.toggle("open", open); if (open) { keys.clear(); if (document.pointerLockElement) { document.exitPointerLock(); } } };
+  const spot = (): [number, number] | null => {
+    const o = missions.objective();
+    if (!o) return missions.status(mission) === "available" ? [contact.position.x, contact.position.z] : null;
+    return o.at ?? [car.position.x, car.position.z];
+  };
+  const dist = (x: number, z: number) => { const p = driving ? car.position : player.position; return Math.hypot(p.x - x, p.z - z); };
+  /** What E would do for the mission right now, if anything. */
+  const action = () => {
+    const o = missions.objective();
+    if (o?.kind === "interact" && dist(...o.at!) < 4.5 && Math.abs(speed) < 2 && (!o.inCar || driving))
+      return { label: o.prompt!, run: () => { missions.advance(); audio.thud(); } };
+    if (!driving && !o && dist(contact.position.x, contact.position.z) < 2.8)
+      return { label: "talk to Rico", run: () => missions.status(mission) === "completed" ? toast("Rico: Nice work. That delivery is done.") : brief(true) };
+    return null;
   };
 
   const stick = root.querySelector<HTMLElement>(".stick")!, knob = stick.firstElementChild as HTMLElement;
@@ -133,17 +168,17 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   const setQuality = (q: Quality) => {
     const ratio = Math.min(devicePixelRatio, q === "high" ? 2 : q === "medium" ? 1.25 : 0.75);
     engine.setHardwareScalingLevel(1 / ratio);
-    scene.fogEnd = q === "low" ? 110 : 160; camera.maxZ = 200; world.setQuality(q);
+    scene.fogEnd = q === "low" ? 110 : 160; camera.maxZ = 200; world.setQuality(q); life.setQuality(q);
   };
-  setQuality(quality);
   const has = (a: string, b: string) => (keys.has(a) || keys.has(b) ? 1 : 0);
+  setQuality(quality);
   const coarse = matchMedia("(pointer: coarse)"), inst = new SceneInstrumentation(scene);
   const target = new Vector3();
   let frames = 0, time = 0, worst = 0;
 
   engine.runRenderLoop(() => {
     const raw = engine.getDeltaTime(), dt = Math.min(raw / 1000, 0.05);
-    if (!paused && !(coarse.matches && innerHeight > innerWidth)) {
+    if (!paused && !briefing && !(coarse.matches && innerHeight > innerWidth)) {
       const fwd = has("KeyW", "ArrowUp") - has("KeyS", "ArrowDown") - jy;
       const side = has("KeyD", "ArrowRight") - has("KeyA", "ArrowLeft") + jx;
       if (driving) {
@@ -156,7 +191,7 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
         const turn = steer * Math.max(-1, Math.min(1, speed / 6)) * (2.1 - Math.abs(speed) / 40) * dt;
         const a = car.rotation.y + turn;
         const x = car.position.x + Math.sin(a) * speed * dt, z = car.position.z + Math.cos(a) * speed * dt;
-        if (carHit(x, z, a)) {
+        if (carHit(x, z, a) || life.blocks(x, z, car.position, 1.2)) {
           if (Math.abs(speed) > 4 && cooldown <= 0) { audio.thud(); fade(); cooldown = 0.6; }
           speed *= -0.25;
         }
@@ -166,8 +201,8 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
         const len = Math.max(1, Math.hypot(fwd, side)), v = (keys.has("ShiftLeft") || keys.has("ShiftRight") ? 9 : 4.5) * dt / len;
         const mx = (Math.sin(yaw) * fwd + Math.cos(yaw) * side) * v, mz = (Math.cos(yaw) * fwd - Math.sin(yaw) * side) * v;
         const p = player.position;
-        if (!hit(p.x + mx, p.z, 0.45) && !nearCar(p.x + mx, p.z, 0.4)) p.x += mx;
-        if (!hit(p.x, p.z + mz, 0.45) && !nearCar(p.x, p.z + mz, 0.4)) p.z += mz;
+        if (!life.blocks(p.x + mx, p.z + mz, p, 0.4) && !hit(p.x + mx, p.z, 0.45) && !nearCar(p.x + mx, p.z, 0.4)) p.x += mx;
+        if (!life.blocks(p.x, p.z + mz, p, 0.4) && !hit(p.x, p.z + mz, 0.45) && !nearCar(p.x, p.z + mz, 0.4)) p.z += mz;
         const moving = dt > 0 ? Math.hypot(mx, mz) / dt : 0;
         animate?.(p.y > 0 ? "Jump" : moving > 6 ? "Sprint" : moving > 0.5 ? "Walk" : "Idle", dt);
         if (mx || mz) player.rotation.y = Math.atan2(mx, mz);
@@ -177,13 +212,25 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
     }
     if (!paused) {
       clock += dt; cooldown -= dt; world.update(clock);
+      life.update(dt, driving ? [car.position] : [car.position, player.position]); contactAnim?.("Idle", dt);
+      if ((toastTime -= dt) <= 0) text(ui.toast, "");
       spin += speed * dt / 0.5;
       for (const w of wheels) w.node.rotation.set(spin, w.front ? -steer * 0.45 : 0, 0);
       if (!driving) tail.emissiveColor.set(0.3, 0.02, 0.05);
     }
     audio.drive(driving, speed);
     const near = !driving && Math.hypot(player.position.x - car.position.x, player.position.z - car.position.z) <= 4;
-    const msg = paused ? "" : near ? (coarse.matches ? "Tap Enter to drive" : "Press E to drive") : driving ? `${Math.round(Math.abs(speed) * 3.6)} km/h` : "";
+    const act = action(), to = spot(), m = missions.active();
+    text(ui.title, m?.title ?? (missions.status(mission) === "completed" ? "Free roam" : "Meet your contact"));
+    text(ui.goal, m ? `${missions.step + 1}/${m.objectives.length} · ${missions.objective()!.text}` : missions.status(mission) === "completed" ? `${mission.title}: completed` : "Talk to Rico");
+    text(ui.cash, `$${missions.cash}`);
+    marker.setEnabled(!!to); ui.way.hidden = !to;
+    if (to) {
+      marker.position.set(to[0], 3.5, to[1]);
+      const p = driving ? car.position : player.position;
+      ui.arrow.style.transform = `rotate(${Math.atan2(to[0] - p.x, to[1] - p.z) - yaw}rad)`; text(ui.dist, `${Math.round(dist(...to))} m`);
+    }
+    const msg = paused || briefing ? "" : act ? `${coarse.matches ? "Tap Use" : "Press E"} to ${act.label}` : near ? (coarse.matches ? "Tap Use to drive" : "Press E to drive") : driving ? `${Math.round(Math.abs(speed) * 3.6)} km/h` : "";
     if (prompt.textContent !== msg) prompt.textContent = msg;
     const at = driving ? car.position : player.position, max = driving ? 9 + Math.abs(speed) / 6 : 7;
     target.set(at.x, at.y + 1.8, at.z);
@@ -200,5 +247,5 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
       frames = time = worst = 0;
     }
   });
-  return { setPaused, setQuality, dispose() { abort.abort(); audio.dispose(); if (document.pointerLockElement) document.exitPointerLock(); inst.dispose(); scene.dispose(); engine.dispose(); } };
+  return { reset() { missions.reset(); brief(false); toast("Progress reset"); }, setPaused, setQuality, dispose() { abort.abort(); audio.dispose(); if (document.pointerLockElement) document.exitPointerLock(); inst.dispose(); scene.dispose(); engine.dispose(); } };
 }

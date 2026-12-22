@@ -24,3 +24,10 @@ Modular buildings (hotels, Art Deco apartments, shops, club, skyline) generated 
 Headless Chromium with software rendering, 960x540, Medium (the default on desktop): 112 draw calls, 73 MB JS heap, about 2-3 FPS. That FPS says nothing about real GPUs. Not yet measured on a device.
 
 Limitations: flat-shaded geometry without facade textures, no true reflections or distance LOD, static meshes are merged city-wide (no per-building culling).
+
+## Stage 4
+"The First Delivery": talk to Rico, get in the car, collect the package, deliver to the promenade, earn $500. E / Use does every interaction. Cash and progress save in the browser; "Reset progress" in the pause menu replays it. Pedestrians and traffic are off on Low, reduced on Medium, full on High.
+
+Headless Chromium, software rendering, 960x540, Medium with life enabled: 276 draw calls (above the prototype's 150 target), 82 MB heap, about 4 FPS. Not measured on real hardware.
+
+Limitations: the run takes about 1-2 minutes; no mission can be failed yet (the state and `fail()` exist); traffic does not brake for pedestrians NPCs; NPCs share one outfit.

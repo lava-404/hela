@@ -11,6 +11,7 @@ import { SceneInstrumentation } from "@babylonjs/core/Instrumentation/sceneInstr
 import "@babylonjs/core/Meshes/instancedMesh";
 import { createWorld } from "./world";
 import { createAudio } from "./audio";
+import { loadCar, loadCharacter } from "./models";
 
 export type Quality = "low" | "medium" | "high";
 export type Engine = { setPaused(p: boolean): void; setQuality(q: Quality): void; dispose(): void };
@@ -43,29 +44,16 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   const solids: Box[] = [];
   const world = createWorld(scene, solids), audio = createAudio();
   const player = new TransformNode("player", scene); player.position.set(0, 0, -28);
-  // Jointed character: limbs hang from pivots so they can swing.
-  const pivot = (x: number, y: number, z: number, parent: TransformNode) => { const n = new TransformNode("j", scene); n.position.set(x, y, z); n.parent = parent; return n; };
-  const body = pivot(0, 0, 0, player);
-  box(0.7, 0.85, 0.4, 0, 1.3, 0, "#ff5c8a", body); box(0.3, 0.8, 0.42, 0, 1.3, 0, "#fff3e0", body);
-  box(0.45, 0.45, 0.45, 0, 1.98, 0, "#c98a6a", body); box(0.5, 0.16, 0.5, 0, 2.24, -0.02, "#2b1b17", body);
-  const legs = [-0.19, 0.19].map(x => { const j = pivot(x, 0.9, 0, body); box(0.27, 0.9, 0.3, 0, -0.45, 0, "#263159", j); return j; });
-  const arms = [-0.47, 0.47].map(x => { const j = pivot(x, 1.65, 0, body); box(0.2, 0.75, 0.22, 0, -0.36, 0, "#ff5c8a", j); return j; });
   const car = new TransformNode("car", scene); car.position.set(5, 0, -23.5); car.rotation.y = Math.PI / 2;
-  const shell = pivot(0, 0, 0, car);
-  box(2.2, 0.5, 4.5, 0, 0.7, 0, "#20c9c3", shell); box(2.1, 0.25, 1.5, 0, 1.05, 1.45, "#20c9c3", shell);
-  box(2.24, 0.1, 4.54, 0, 0.72, 0, "#fff3e0", shell); box(1.85, 0.55, 0.12, 0, 1.3, 0.65, "#355c7d", shell).rotation.x = -0.5;
-  box(1.9, 0.35, 1.5, 0, 1.1, -0.5, "#4a3b5c", shell); box(2.1, 0.3, 0.8, 0, 1.05, -1.8, "#20c9c3", shell);
-  for (const x of [-0.7, 0.7]) box(0.45, 0.18, 0.08, x, 0.8, 2.28, "#fff7c2", shell);
+  let wheels: Awaited<ReturnType<typeof loadCar>> = [], animate: Awaited<ReturnType<typeof loadCharacter>> | null = null, spin = 0;
+  const failed = () => { stats.hidden = false; stats.textContent = "A model failed to load. Reload the page."; };
+  loadCar(scene, car).then(w => { wheels = w; }, failed);
+  loadCharacter(scene, player).then(a => { animate = a; }, failed);
   const tail = new StandardMaterial("tail", scene); tail.diffuseColor = Color3.Black();
-  for (const x of [-0.7, 0.7]) box(0.5, 0.18, 0.08, x, 0.8, -2.28, "#000000", shell).material = tail;
-  const wheels = [[-1.1, 1.45], [1.1, 1.45], [-1.1, -1.45], [1.1, -1.45]].map(([x, z]) => {
-    const steer = pivot(x, 0.42, z, car), spin = pivot(0, 0, 0, steer);
-    box(0.32, 0.8, 0.5, 0, 0, 0, "#171421", spin); box(0.32, 0.5, 0.8, 0, 0, 0, "#171421", spin); box(0.36, 0.3, 0.3, 0, 0, 0, "#fff3e0", spin);
-    return { steer, spin, front: z > 0 };
-  });
+  for (const x of [-0.6, 0.6]) box(0.35, 0.12, 0.06, x, 0.85, -2.2, "#000000", car).material = tail;
   mats.forEach(m => m.freeze());
   const prompt = root.querySelector<HTMLElement>(".prompt")!, flash = root.querySelector<HTMLElement>(".flash")!;
-  let steer = 0, stride = 0, clock = 0, cooldown = 0;
+  let steer = 0, clock = 0, cooldown = 0;
   const fade = () => flash.animate([{ opacity: 0.8 }, { opacity: 0 }], { duration: 350 });
 
   const hit = (x: number, z: number, r: number) => {
@@ -184,11 +172,7 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
         if (!hit(p.x + mx, p.z, 0.45) && !nearCar(p.x + mx, p.z, 0.4)) p.x += mx;
         if (!hit(p.x, p.z + mz, 0.45) && !nearCar(p.x, p.z + mz, 0.4)) p.z += mz;
         const moving = dt > 0 ? Math.hypot(mx, mz) / dt : 0;
-        stride += moving * dt * 2;
-        const swing = p.y > 0 ? 0 : Math.sin(stride) * Math.min(1, moving / 8);
-        legs.forEach((l, i) => l.rotation.x = p.y > 0 ? -0.6 + i : swing * (i ? -1 : 1));
-        arms.forEach((a, i) => a.rotation.x = p.y > 0 ? -2.3 : swing * (i ? 1 : -1) + Math.sin(clock * 2) * 0.04);
-        body.position.y = Math.abs(swing) * 0.08; body.rotation.x = moving > 6 ? 0.18 : 0;
+        animate?.(p.y > 0 ? "Jump" : moving > 6 ? "Sprint" : moving > 0.5 ? "Walk" : "Idle", dt);
         if (mx || mz) player.rotation.y = Math.atan2(mx, mz);
         if (keys.has("Space") && p.y === 0) vy = 6;
         vy -= 18 * dt; p.y = Math.max(0, p.y + vy * dt); if (p.y === 0) vy = 0;
@@ -196,8 +180,8 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
     }
     if (!paused) {
       clock += dt; cooldown -= dt; world.update(clock);
-      for (const w of wheels) { w.spin.rotation.x += speed * dt / 0.4; if (w.front) w.steer.rotation.y = steer * 0.45; }
-      shell.rotation.z = steer * speed * 0.003;
+      spin += speed * dt / 0.5;
+      for (const w of wheels) w.node.rotation.set(spin, w.front ? -steer * 0.45 : 0, 0);
       if (!driving) tail.emissiveColor.set(0.3, 0.02, 0.05);
     }
     audio.drive(driving, speed);
@@ -210,6 +194,7 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
     for (; d < max; d += 0.25) if (hit(at.x - Math.sin(yaw) * d * Math.cos(pitch), at.z - Math.cos(yaw) * d * Math.cos(pitch), 0.3)) break;
     Vector3.LerpToRef(camera.position, target.set(at.x - Math.sin(yaw) * d * Math.cos(pitch), target.y + Math.sin(pitch) * d, at.z - Math.cos(yaw) * d * Math.cos(pitch)), 1 - Math.exp(-dt * 14), camera.position);
     camera.setTarget(target.set(at.x, at.y + 1.8, at.z));
+    scene.animationsEnabled = !paused;
     scene.render();
     frames++; time += raw; worst = Math.max(worst, raw);
     if (time > 500) {

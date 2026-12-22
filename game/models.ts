@@ -5,9 +5,19 @@ import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import "@babylonjs/core/Animations/animatable";
 import "@babylonjs/loaders/glTF/2.0";
 
+const cache = new WeakMap<Scene, Map<string, ReturnType<typeof LoadAssetContainerAsync>>>();
+function load(scene: Scene, name: string) {
+  const m = cache.get(scene) ?? new Map(); cache.set(scene, m);
+  if (!m.has(name)) m.set(name, LoadAssetContainerAsync(`/models/${name}.glb`, scene));
+  return m.get(name)! as ReturnType<typeof LoadAssetContainerAsync>;
+}
+
 export async function loadCharacter(scene: Scene, parent: TransformNode) {
-  const [body, lib, hair] = await Promise.all(["character", "anims", "hair"].map(n => LoadAssetContainerAsync(`/models/${n}.glb`, scene)));
-  const rigs = [body, hair].map(r => { r.addAllToScene(); r.meshes[0].parent = parent; return new Map(r.transformNodes.map(n => [n.name, n])); });
+  const [body, lib, hair] = await Promise.all(["character", "anims", "hair"].map(n => load(scene, n)));
+  const rigs = [body, hair].map(r => {
+    const root = r.instantiateModelsToScene(n => n, false).rootNodes[0] as TransformNode; root.parent = parent;
+    return new Map(root.getDescendants(false).map(n => [n.name, n]));
+  });
   const clips: [string, AnimationGroup][] = [];
   for (const g of lib.animationGroups) {
     for (const nodes of rigs) {
@@ -28,10 +38,9 @@ export async function loadCharacter(scene: Scene, parent: TransformNode) {
 }
 
 export async function loadCar(scene: Scene, parent: TransformNode) {
-  const c = await LoadAssetContainerAsync("/models/car.glb", scene);
-  c.addAllToScene();
-  const root = c.meshes[0]; root.parent = parent; root.scaling.scaleInPlace(1.7);
-  return [...c.meshes, ...c.transformNodes].filter(n => n.name.startsWith("wheel")).map(node => {
+  const root = (await load(scene, "car")).instantiateModelsToScene(n => n, false).rootNodes[0] as TransformNode;
+  root.parent = parent; root.scaling.scaleInPlace(1.7);
+  return root.getDescendants(false).filter((n): n is TransformNode => n.name.startsWith("wheel")).map(node => {
     node.rotationQuaternion = null;
     return { node, front: node.name.includes("front") };
   });

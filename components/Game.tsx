@@ -32,7 +32,7 @@ export default function Game() {
       {panel.options.map(o => <button key={o.id} onClick={() => game.current?.choose(o.id)}>{o.label}</button>)}</div>}
     <div className="prompt" aria-live="polite" /><div className="flash" />
     {!ready && <p className="note">{error || "Loading the block…"}</p>}
-    <header><section><b className="title" /><span className="goal" /></section><b className="cash" /><button onClick={() => game.current?.journal()}>Journal</button><button onClick={() => game.current?.setPaused(true)}>Pause</button></header>
+    <header><section><b className="title" /><span className="goal" /></section><b className="cash" /><button data-key="KeyM">Map</button><button onClick={() => game.current?.journal()}>Journal</button><button onClick={() => game.current?.setPaused(true)}>Pause</button></header>
     <pre ref={stats} hidden={!showStats} />
     <p className="hint">{driving ? "WASD drive · Space handbrake · E exit" : "WASD move · Shift run · Space jump · E enter car"} · click to look</p>
     <div className="stick"><i /></div>

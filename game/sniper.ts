@@ -54,13 +54,22 @@ export function createSniper(scene: Scene, root: HTMLElement, people: Who[], on:
   rifle.setEnabled(false);
 
   const make = (cls: string, html = "", parent: HTMLElement = root) => { const d = document.createElement("div"); d.className = cls; d.innerHTML = html; parent.appendChild(d); return d; };
-  const overlay = make("scope", "<i></i><b></b>"), hud = make("ammo"), pad = make("guns");
-  for (const [code, label] of [["Aim", "Aim"], ["ZoomOut", "−"], ["ZoomIn", "+"], ["KeyR", "Reload"], ["Fire", "Fire"]]) {
+  const ticks = [-4, -3, -2, -1, 1, 2, 3, 4].map(i => `<path d="M${i * 6} -1.6V1.6M-1.6 ${i * 6}H1.6"/>`).join("");
+  const overlay = make("scope", `<svg viewBox="-60 -60 120 120" preserveAspectRatio="xMidYMid meet">
+    <defs><radialGradient id="g"><stop offset=".72" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".85"/></radialGradient>
+    <linearGradient id="s" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#cff" stop-opacity=".16"/><stop offset=".45" stop-color="#cff" stop-opacity="0"/></linearGradient></defs>
+    <path fill="#050807" fill-rule="evenodd" d="M-500-500H500V500H-500ZM0-46a46 46 0 1 0 .01 0Z"/>
+    <circle r="46" fill="url(#g)"/><circle r="46" fill="url(#s)"/><circle r="48.5" fill="none" stroke="#11160f" stroke-width="5"/><circle r="46" fill="none" stroke="#3a4634" stroke-width=".5"/>
+    <g stroke="#050505" stroke-width="1.5"><path d="M-46 0H-27M27 0H46M0 27V46"/></g>
+    <g stroke="#050505" stroke-width=".3" fill="none"><path d="M-27 0H-1.5M1.5 0H27M0 -46V-1.5M0 1.5V27"/>${ticks}</g><circle r=".35" fill="#ff3b30"/></svg>`);
+  const objective = make("tac obj"), ident = make("tac ident"), rangeBox = make("tac range"), hud = make("ammo"), pad = make("guns"), mini = document.createElement("canvas");
+  mini.className = "mini"; root.appendChild(mini);
+  for (const [code, label] of [["Aim", "Aim"], ["ZoomOut", "−"], ["ZoomIn", "+"], ["KeyR", "Reload"], ["Fire", "Fire"]] as const) {
     const b = document.createElement("button"); b.dataset.key = code; b.textContent = label; pad.appendChild(b);
   }
   const labels = people.map(() => make("plate"));
 
-  let armed = false, scoped = false, yaw = -Math.PI / 2, pitch = 0.06, zoom = 4, mag = 4, spare = 8, reload = 0, wait = 0, t = 0, range = "";
+  let armed = false, scoped = false, yaw = -Math.PI / 2, pitch = 0.06, zoom = 2, lens = 2, mag = 4, spare = 8, reload = 0, wait = 0, t = 0, range = "";
   const close = () => { scoped = false; };
   const rearm = () => { mag = 4; spare = 8; reload = wait = 0; gang.forEach(p => { p.who.node.rotation.x = 0; }); };
   const aimDir = () => {
@@ -73,10 +82,13 @@ export function createSniper(scene: Scene, root: HTMLElement, people: Who[], on:
 
   return {
     get scoped() { return scoped; },
+    mini,
+    targets: () => gang.map(p => p.who),
+    enter() { if (!scoped) { scoped = true; on.sound("click"); } },
     close, rearm,
     aim(dx: number, dy: number) { yaw += dx * 0.004 / zoom; pitch = Math.max(-0.3, Math.min(0.5, pitch + dy * 0.004 / zoom)); },
     lookAt(x: number, y: number, z: number) { yaw = Math.atan2(x - eye.x, z - eye.z); pitch = Math.atan2(eye.y - y, Math.hypot(x - eye.x, z - eye.z)); },
-    zoom(step: number) { zoom = Math.max(2, Math.min(8, zoom + step)); },
+    zoom(step: number) { zoom = Math.max(2, Math.min(8, zoom + step * 2)); },
     toggle() { if (armed) { scoped = !scoped; on.sound("click"); } },
     reload: startReload,
     fire() {
@@ -88,22 +100,32 @@ export function createSniper(scene: Scene, root: HTMLElement, people: Who[], on:
       on.result(who ? { id: who.id, role: who.role, head: hit.head } : null);
       if (mag === 0 && spare === 0) on.empty();
     },
-    update(dt: number, camera: Camera, active: boolean, ready: boolean, mission: boolean, playerPos: Vector3, giver: (id: string) => boolean, hide: boolean) {
+    update(dt: number, camera: Camera, active: boolean, ready: boolean, mission: boolean, playerPos: Vector3, giver: (id: string) => boolean, hide: boolean, task: string) {
       t += dt; wait -= dt;
       if (reload > 0 && (reload -= dt) <= 0) { const n = Math.min(4 - mag, spare); mag += n; spare -= n; }
       armed = ready; if (!armed) close();
-      for (const p of gang) { p.who.node.setEnabled(mission); if (mission) p.anim?.("Idle", dt); }
+      for (const p of gang) {
+        const node = p.who.node; node.setEnabled(mission); if (!mission) continue;
+        // The target paces his patch so he has to be tracked.
+        const walking = p.who.role === "target" && node.rotation.x === 0;
+        if (walking) { const was = node.position.x; node.position.x = 2 + Math.sin(t * 0.35) * 4; node.rotation.y = node.position.x > was ? Math.PI / 2 : -Math.PI / 2; }
+        p.anim?.(walking ? "Walk" : "Idle", dt);
+      }
       rifle.setEnabled(armed && !scoped);
       rifle.position.set(playerPos.x - 0.25, playerPos.y + 1.2, playerPos.z); rifle.rotation.y = -Math.PI / 2;
       root.classList.toggle("armed", armed); root.classList.toggle("scoped", scoped);
       if (scoped) {
         const c = camera as Camera & { position: Vector3; setTarget(v: Vector3): void };
-        c.position.copyFrom(eye); c.setTarget(eye.add(aimDir())); c.fov = 0.8 / zoom;
-        if (Math.floor(t * 6) !== Math.floor((t - dt) * 6)) { const h = cast(); range = h?.hit ? `${Math.round(h.distance)} m` : "—"; }
+        c.position.copyFrom(eye); c.setTarget(eye.add(aimDir())); lens += (zoom - lens) * Math.min(1, dt * 9); c.fov = 2 * Math.atan(Math.tan(0.4) / lens);
+        if (Math.floor(t * 6) !== Math.floor((t - dt) * 6)) { const h = cast(); range = h?.hit ? `${Math.round(h.distance)} m` : "—";
+          const who = h?.pickedMesh?.metadata?.who as Who | undefined; ident.textContent = who ? `${who.role === "target" ? "◎ CONFIRMED TARGET" : who.role === "hostile" ? "CREW" : "DO NOT SHOOT"} · ${who.name}` : "No contact"; }
       } else camera.fov = 0.8;
       overlay.hidden = !scoped; hud.hidden = !active || !armed;
-      const text = `${reload > 0 ? "Reloading…" : `${mag} / ${spare}`} · ${scoped ? `${zoom}× · ${range}` : "Right-click or Aim to scope"}`;
-      if (hud.textContent !== text) hud.textContent = text;
+      objective.hidden = ident.hidden = rangeBox.hidden = !scoped; mini.hidden = !scoped;
+      const put = (el: HTMLElement, v: string) => { if (el.textContent !== v) el.textContent = v; };
+      put(hud, reload > 0 ? "Reloading…" : `${"▮".repeat(mag)}${"▯".repeat(4 - mag)}  ${spare}${scoped ? "" : " · Right-click or Aim"}`);
+      put(objective, task); put(rangeBox, `${range} · ${zoom}×`);
+      (pad.firstChild as HTMLElement).textContent = scoped ? "Exit" : "Aim";
 
       // Nameplates: nearest few on screen, fading with distance. In the scope only mission characters show.
       const engine = scene.getEngine(), w = engine.getRenderWidth(), h = engine.getRenderHeight();
@@ -115,7 +137,7 @@ export function createSniper(scene: Scene, root: HTMLElement, people: Who[], on:
       labels.forEach(l => { l.hidden = true; });
       for (const { who, i, d } of near) {
         const s = Vector3.Project(who.node.position.add(new Vector3(0, 2.3, 0)), Matrix.IdentityReadOnly, m, view);
-        if (s.z < 0 || s.z > 1) continue;
+        if (s.z < 0 || s.z > 1 || scoped && Math.hypot(s.x - w / 2, s.y - h / 2) > 0.36 * Math.min(w, h)) continue;
         const l = labels[i], label = `${who.role === "target" ? "◎ TARGET: " : who.role === "friend" && giver(who.id) ? "◆ " : ""}${who.name}`;
         l.hidden = false; if (l.textContent !== label) l.textContent = label;
         l.className = `plate ${who.role}`; l.style.opacity = String(scoped ? 1 : Math.min(1, (28 - d) / 10));

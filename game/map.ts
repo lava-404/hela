@@ -1,8 +1,10 @@
 // Top-down city map, also used as the scope minimap. Plain canvas, redrawn only while visible.
-export type Mark = { x: number; z: number; name: string; info: string; kind: "live" | "goal" | "target" | "place" };
+export type Mark = { x: number; z: number; name: string; info: string; kind: "live" | "goal" | "target" | "shop" };
 type Box = { x: number; z: number; w: number; d: number };
 type State = { marks: Mark[]; me: { x: number; z: number; angle: number } };
-const COLORS = { live: "#35f2e8", goal: "#ffe14d", target: "#ff3b5c", place: "#c9b8ff" };
+const COLORS = { live: "#35f2e8", goal: "#ffe14d", target: "#ff3b5c", shop: "#48f08b" };
+const ICONS = { live: "●", goal: "★", target: "◎", shop: "$" };
+const DISTRICTS: [string, number, number, number, number][] = [["WEST END", -48, -48, 20, 96], ["OLD TOWN", -26, -26, 52, 52], ["OCEAN DRIVE", 28, -48, 22, 96]];
 const PLACES: [string, number, number][] = [["Corner shop", 9, -9], ["Art Deco flats", -9, 9], ["Neon Club", 9, 9], ["Hotels", 36, 15], ["Lookout", 43, -40], ["Promenade", 46, 0], ["South lot", 0, -40]];
 
 export function createMap(root: HTMLElement, solids: Box[], state: () => State, pick: (m: Mark) => void, close: () => void) {
@@ -21,21 +23,27 @@ export function createMap(root: HTMLElement, solids: Box[], state: () => State, 
     const g = c.getContext("2d")!, w = c.width = c.clientWidth, h = c.height = c.clientHeight;
     const X = (x: number) => w / 2 + (x - ox) * s, Y = (z: number) => h / 2 - (z - oz) * s;
     const rect = (x: number, z: number, rw: number, rd: number, color: string) => { g.fillStyle = color; g.fillRect(X(x - rw / 2), Y(z + rd / 2), rw * s, rd * s); };
-    g.fillStyle = "#1b1530"; g.fillRect(0, 0, w, h);
-    rect(-12, 0, 128, 140, "#6d5560"); rect(77, 0, 50, 140, "#17667a"); rect(46.5, 0, 9, 100, "#9a6a66");
-    for (const k of [-1, 1]) { rect(0, k * 21.5, 52, 9, "#2c2540"); rect(k * 21.5, 0, 9, 34, "#2c2540"); }
-    rect(35, 0, 18, 8, "#2c2540");
-    for (const b of solids) if (b.w > 2) rect(b.x, b.z, b.w, b.d, "#b59ac4");
-    g.font = "12px system-ui"; g.textAlign = "center";
-    if (labels) { g.fillStyle = "#fff0dc"; for (const [n, x, z] of PLACES) g.fillText(n, X(x), Y(z)); }
+    g.fillStyle = "#14102a"; g.fillRect(0, 0, w, h);
+    rect(-12, 0, 128, 140, "#3a3358"); rect(77, 0, 50, 140, "#0f5f78"); rect(53, 0, 2, 140, "#7ff5ee"); rect(46.5, 0, 9, 100, "#c99a7a");
+    const roads = [[0, 21.5, 52, 9], [0, -21.5, 52, 9], [21.5, 0, 9, 34], [-21.5, 0, 9, 34], [35, 0, 18, 8]];
+    for (const [x, z, rw, rd] of roads) rect(x, z, rw + 1, rd + 1, "#b9b0d6");
+    for (const [x, z, rw, rd] of roads) rect(x, z, rw, rd, "#5b5480");
+    g.strokeStyle = "#ffe9a8"; g.setLineDash([s * 2, s * 2]); g.strokeRect(X(-21.5), Y(21.5), 43 * s, 43 * s);
+    for (const b of solids) if (b.w > 2) { rect(b.x + 0.7, b.z - 0.7, b.w, b.d, "#1d1836"); rect(b.x, b.z, b.w, b.d, "#e59ab5"); rect(b.x, b.z, b.w * 0.6, b.d * 0.6, "#f4bccd"); }
+    g.strokeStyle = "#35f2e866"; g.setLineDash([6, 6]);
+    for (const [, x, z, rw, rd] of DISTRICTS) g.strokeRect(X(x), Y(z + rd), rw * s, rd * s);
+    g.setLineDash([]); g.font = "12px system-ui"; g.textAlign = "center"; g.textBaseline = "middle";
+    if (labels) {
+      g.fillStyle = "#35f2e8"; for (const [n, x, z, rw, rd] of DISTRICTS) g.fillText(n, X(x + rw / 2), Y(z + rd) + 12);
+      g.fillStyle = "#fff0dc"; for (const [n, x, z] of PLACES) g.fillText(n, X(x), Y(z));
+      g.fillText("N ▲", w - 28, 70);
+    }
     const { marks, me } = state();
-    for (const m of marks) {
-      g.fillStyle = COLORS[m.kind]; g.beginPath();
-      // Circles move with a character; diamonds are fixed places.
-      if (m.kind === "live" || m.kind === "target") g.arc(X(m.x), Y(m.z), 6, 0, 7);
-      else { g.moveTo(X(m.x), Y(m.z) - 8); g.lineTo(X(m.x) + 7, Y(m.z)); g.lineTo(X(m.x), Y(m.z) + 8); g.lineTo(X(m.x) - 7, Y(m.z)); }
-      g.fill();
-      if (labels) g.fillText(m.name, X(m.x), Y(m.z) - 11);
+    for (const m of [...marks].sort((a, b) => Number(a.kind === "goal" || a.kind === "target") - Number(b.kind === "goal" || b.kind === "target"))) {
+      const big = m.kind === "goal" || m.kind === "target", r = big ? 12 : 9;
+      g.beginPath(); g.arc(X(m.x), Y(m.z), r, 0, 7); g.fillStyle = "#14102a"; g.fill(); g.lineWidth = big ? 3 : 2; g.strokeStyle = COLORS[m.kind]; g.stroke();
+      g.fillStyle = COLORS[m.kind]; g.fillText(ICONS[m.kind], X(m.x), Y(m.z) + 1);
+      if (labels) g.fillText(m.name, X(m.x), Y(m.z) - r - 8);
     }
     g.save(); g.translate(X(me.x), Y(me.z)); g.rotate(me.angle); g.fillStyle = "#fff"; g.strokeStyle = "#ff3d8b"; g.lineWidth = 2;
     g.beginPath(); g.moveTo(0, -10); g.lineTo(7, 8); g.lineTo(0, 4); g.lineTo(-7, 8); g.closePath(); g.fill(); g.stroke(); g.restore();

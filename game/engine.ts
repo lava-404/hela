@@ -14,6 +14,10 @@ import { createAudio } from "./audio";
 import { createStory, MISSIONS, NPCS, type Panel } from "./story";
 import { createLife } from "./life";
 import { createSniper } from "./sniper";
+import { item } from "./economy";
+import { recolor } from "./models";
+import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
+import { CreatePlane } from "@babylonjs/core/Meshes/Builders/planeBuilder";
 import { createMap, type Mark } from "./map";
 import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
 import { loadCar, loadCharacter } from "./models";
@@ -50,8 +54,7 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   const car = new TransformNode("car", scene); car.position.set(5, 0, -23.5); car.rotation.y = Math.PI / 2;
   let wheels: Awaited<ReturnType<typeof loadCar>> = [], animate: Awaited<ReturnType<typeof loadCharacter>> | null = null, spin = 0;
   const failed = () => { stats.hidden = false; stats.textContent = "A model failed to load. Reload the page."; };
-  loadCar(scene, car).then(w => { wheels = w; car.getChildMeshes().forEach(m => world.addCaster(m)); }, failed);
-  loadCharacter(scene, player).then(a => { animate = a; player.getChildMeshes().forEach(m => world.addCaster(m)); }, failed);
+    loadCharacter(scene, player).then(a => { animate = a; dress(); player.getChildMeshes().forEach(m => world.addCaster(m)); }, failed);
   const tail = new StandardMaterial("tail", scene); tail.diffuseColor = Color3.Black();
   for (const x of [-0.6, 0.6]) box(0.35, 0.12, 0.06, x, 0.85, -2.2, "#000000", car).material = tail;
   mats.forEach(m => m.freeze());
@@ -105,9 +108,10 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   scene.meshes.forEach(m => { if (m.receiveShadows) m.metadata = { wall: true }; });
   const roster = ["Lena Ortiz", "Marcus Bell", "Priya Shah", "Noah Kim"];
   const sniper = createSniper(scene, root, [...people.map(n => ({ id: n.id, name: n.name, node: n.node, role: "friend" as const })), ...life.peds.map((node, i) => ({ id: "ped" + i, name: roster[i], node, role: "civilian" as const }))], {
-    result: r => { const p = story.shot(r); if (p) { sniper.close(); show(p); } },
+    result: r => { const p = story.shot(r); if (p) setTimeout(() => { sniper.close(); show(p); }, 1600); },
+    gear: () => story.gear(), spend: () => story.spendRound(),
     empty: () => story.outOfAmmo(),
-    sound: k => (k === "shot" ? audio.shot() : audio.beep()),
+    sound: k => (k === "shot" ? audio.shot() : k === "click" ? audio.beep() : audio.chime(k === "head")),
   });
   const gunKey = (code: string) => {
     if (code === "KeyM") showMap(!map.open);
@@ -115,6 +119,44 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
     else if (code === "ZoomIn") sniper.zoom(1); else if (code === "ZoomOut") sniper.zoom(-1); else return false;
     return true;
   };
+  // Shops: a storefront with its name, and a parking-friendly spot in front.
+  const SHOPS = [["dealer", "COASTLINE MOTORS", -30, -34, "#ff3d8b"], ["arms", "HARBOR OUTFITTERS", -41, -2, "#4b7a3a"], ["clothes", "PASTEL THREADS", -41, 28, "#8a4fd0"]] as const;
+  for (const [id, name, x, z, color] of SHOPS) {
+    const hx = x - 4.5;
+    box(3.6, 3.6, 7, hx, 1.8, z, "#fff0dc"); box(3.9, 0.3, 7.3, hx, 3.7, z, color); box(1.2, 0.2, 7.3, hx + 2.3, 2.7, z, color); box(0.1, 2.2, 4.5, hx + 1.83, 1.2, z, "#355c7d");
+    const sign = CreatePlane(id, { width: 7, height: 1.1 }, scene), tex = new DynamicTexture(id, { width: 448, height: 70 }, scene, true);
+    tex.drawText(name, null, 48, "bold 34px Arial", "#ffffff", color);
+    const sm = new StandardMaterial(id, scene); sm.disableLighting = true; sm.emissiveTexture = tex; sign.material = sm; sign.position.set(hx + 1.9, 4.5, z); sign.rotation.y = -Math.PI / 2;
+    solids.push({ x: hx + 0.6, z, w: 4.8, d: 7.3 });
+  }
+  // Previews and owned items appear in the world.
+  const display = new TransformNode("display", scene); display.position.set(-29, 0, -28);
+  const hat = new TransformNode("hat", scene); hat.parent = player;
+  const brim = box(0.42, 0.04, 0.42, 0, 1.76, 0.03, "#ffffff", hat), crown = box(0.27, 0.16, 0.27, 0, 1.84, 0, "#ffffff", hat);
+  const hatMat = new StandardMaterial("hatm", scene); brim.material = crown.material = hatMat;
+  let carId = "", shownCar = "", spec = item("coupe")!.car!;
+  const carModel = async (node: TransformNode, model: string) => {
+    const old = node.getChildren(c => c.name === "__root__");
+    const w = await loadCar(scene, node, model); old.forEach(c => c.dispose()); return w;
+  };
+  const dress = (preview?: string) => {
+    const worn = { ...story.inv().worn }, p = preview ? item(preview) : undefined;
+    if (p?.wear) worn[p.wear.slot] = p.id;
+    const c = (slot: string) => (worn[slot] ? item(worn[slot])!.wear!.color : undefined);
+    recolor(player, { shirt: c("shirt") ?? [0.9, 0.08, 0.28], legs: c("legs") ?? [0.04, 0.07, 0.2], shoe: c("shoe") ?? [0.85, 0.82, 0.75] });
+    const h = c("hat"); hat.setEnabled(!!h); if (h) hatMat.diffuseColor.set(h[0], h[1], h[2]);
+    sniper.preview(p?.rifle ? { ...p.rifle, at: player.position } : null);
+    const shown = p?.car ? p.car.model : "";
+    if (shown !== shownCar) { shownCar = shown; if (shown) void carModel(display, shown).then(() => display.setEnabled(true)); else display.setEnabled(false); }
+  };
+  const apply = () => {
+    const id = story.inv().car; spec = item(id)!.car!; sniper.load();
+    if (id !== carId) { const retrieved = carId !== ""; carId = id; void carModel(car, spec.model).then(w => { wheels = w; car.getChildMeshes().forEach(m => world.addCaster(m)); }); if (retrieved) { car.position.set(-25, 0, -36); car.rotation.y = Math.PI / 2; speed = 0; } }
+    dress();
+  };
+  const atShop = () => SHOPS.find(s => dist(s[2], s[3]) < 4.5 && Math.abs(speed) < 2);
+  const touching = new Set<TransformNode>();
+
   const marker = CreateCylinder("marker", { diameter: 1.2, height: 9, cap: 0, tessellation: 20, sideOrientation: 2 }, scene);
   const beam = new StandardMaterial("beam", scene); beam.disableLighting = true; beam.emissiveColor = new Color3(1, 0.85, 0.2); beam.alpha = 0.28; marker.material = beam;
   const $ = (c: string) => root.querySelector<HTMLElement>(c)!;
@@ -124,10 +166,12 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   const toast = (v: string) => { ui.toast.textContent = toastTime > 0 && ui.toast.textContent ? `${ui.toast.textContent}\n${v}` : v; toastTime = 6; };
   let store: Storage | null = null; try { store = localStorage; } catch { /* blocked */ }
   const story = createStory(store ?? { getItem: () => null, setItem: () => {} }, toast); story.resume();
-  const show = (p: Panel | null) => { briefing = !!p; on.panel(p); if (p) { keys.clear(); if (document.pointerLockElement) document.exitPointerLock(); } };
+  const show = (p: Panel | null) => { briefing = !!p; on.panel(p); dress(p?.preview); if (p) { keys.clear(); if (document.pointerLockElement) document.exitPointerLock(); } };
   const choose = (id: string) => {
     if (id.startsWith("accept")) { sniper.rearm(); dest = null; }
     show(story.choose(id));
+    if (id.startsWith("equip:")) { if (driving && item(id.slice(6))?.car) { toast("Step out of your car to retrieve another."); } else apply(); }
+    if (id.startsWith("buy:")) sniper.load();
     if (driving && story.current()?.kind === "enterCar") story.advance();
   };
   // A step pinned to a character's home follows that character if they have wandered.
@@ -148,6 +192,7 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
       out.push({ x: n.node.position.x, z: n.node.position.z, name: n.name, info: `${n.job}${n.id === g?.id ? " · your next contact" : ""}`, kind: "live" });
     if (m?.id === "quiet-deal") for (const w of sniper.targets()) if (w.role === "target") out.push({ x: w.node.position.x, z: w.node.position.z, name: w.name, info: "Marked target (live position)", kind: "target" });
     if (o) { const at = o.at ? live(o.at) : [car.position.x, car.position.z]; out.push({ x: at[0], z: at[1], name: o.kind === "snipe" || o.prompt === "take the sniper position" ? "Vantage point" : "Objective", info: o.text, kind: "goal" }); }
+    for (const s of SHOPS) out.push({ x: s[2], z: s[3], name: s[1], info: "Shop", kind: "shop" });
     return out;
   };
   const me = () => { const p = driving ? car : player; return { x: p.position.x, z: p.position.z, angle: p.rotation.y }; };
@@ -163,6 +208,8 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
         if (o.prompt === "take a photo") { fade(); toast("Photo taken"); } else if (o.take) toast("Picked up. You are carrying it.");
         story.advance(); audio.thud();
       } };
+    const s = atShop();
+    if (s && !o?.kind.startsWith("interact")) return { label: `shop at ${s[1]}`, run: () => show(story.shop(s[0])) };
     const n = nearby();
     return n ? { label: `talk to ${n.name}`, run: () => { if (dest === n.name) dest = null; const g = story.guide(); show(g?.id === n.id && g.ready ? story.choose(`offer:${g.mission}`) : story.chat(n.id)); } } : null;
   };
@@ -203,6 +250,8 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   let orbit = 0, lookIdle = 9, reach = 7;
   const walls = solids.filter(b => b.w > 2);
 
+  display.setEnabled(false);
+  apply();
   const stick = root.querySelector<HTMLElement>(".stick")!, knob = stick.firstElementChild as HTMLElement;
   const abort = new AbortController(), o = { signal: abort.signal };
   const press = (code: string) => { if (paused) return; audio.start(); audio.mute(false); if (briefing || gunKey(code)) return; if (code === "KeyE") use(); else keys.add(code); };
@@ -266,13 +315,13 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
       const fwd = has("KeyW", "ArrowUp") - has("KeyS", "ArrowDown") - jy;
       const side = has("KeyD", "ArrowRight") - has("KeyA", "ArrowLeft") + jx;
       if (driving) {
-        speed += Math.max(-1, Math.min(1, fwd)) * (fwd * speed < 0 ? 30 : 15) * dt;
+        speed += Math.max(-1, Math.min(1, fwd)) * (fwd * speed < 0 ? spec.brake : spec.accel) * dt;
         const braking = keys.has("Space") || fwd * speed < 0;
         tail.emissiveColor.set(braking ? 1 : 0.3, 0.02, 0.05);
         steer += (Math.max(-1, Math.min(1, side)) - steer) * Math.min(1, dt * 8);
         speed *= Math.exp(-(keys.has("Space") ? 3 : 0.6) * dt);
-        speed = Math.max(-7, Math.min(22, speed));
-        const turn = steer * Math.max(-1, Math.min(1, speed / 6)) * (2.1 - Math.abs(speed) / 40) * dt;
+        speed = Math.max(-7, Math.min(spec.top, speed));
+        const turn = steer * Math.max(-1, Math.min(1, speed / 6)) * (2.1 - Math.abs(speed) / 40) * spec.grip * dt;
         const a = car.rotation.y + turn;
         const x = car.position.x + Math.sin(a) * speed * dt, z = car.position.z + Math.cos(a) * speed * dt;
         if (life.blocks(x, z, car.position, 1.2)) speed *= -0.25;
@@ -309,6 +358,12 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
         if (stroll) { const z = 26 + Math.sin(clock * 0.2) * 4; n.node.rotation.y = z > n.node.position.z ? 0 : Math.PI; n.node.position.z = z; }
         n.anim?.(stroll ? "Walk" : "Idle", dt);
         if (dist(n.at[0], n.at[1]) < 6) n.node.rotation.y = Math.atan2((driving ? car : player).position.x - n.at[0], (driving ? car : player).position.z - n.at[1]);
+      }
+      // One $2 charge per new contact; contact must break before the same one counts again.
+      for (const other of [...life.peds, ...life.traffic, ...people.map(n => n.node)]) {
+        const gap = Math.hypot(other.position.x - car.position.x, other.position.z - car.position.z), reach = life.traffic.includes(other) ? 3.4 : 2;
+        if (driving && other.isEnabled() && gap < reach && Math.abs(speed) > 1 && !touching.has(other)) { touching.add(other); story.penalty(); audio.thud(); }
+        else if (gap > reach + 1.5) touching.delete(other);
       }
       const step = story.current();
       if (step?.kind === "arrive" && driving && dist(...step.at!) < 5) { story.advance(); audio.beep(); }

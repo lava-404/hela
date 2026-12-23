@@ -32,6 +32,14 @@ export function createAudio() {
       for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (n / 8));
       const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = buf; g.gain.value = 0.35; s.connect(g).connect(master); s.start();
     },
+    chime(head: boolean) {
+      if (!ctx) return;
+      (head ? [1320, 1980] : [220]).forEach((f, i) => {
+        const o = ctx!.createOscillator(), g = ctx!.createGain(), t = ctx!.currentTime + i * 0.09;
+        o.frequency.value = f; o.type = head ? "triangle" : "square"; g.gain.setValueAtTime(head ? 0.18 : 0.1, t); g.gain.exponentialRampToValueAtTime(0.001, t + (head ? 0.35 : 0.15));
+        o.connect(g).connect(master); o.start(t); o.stop(t + 0.4);
+      });
+    },
     thud() {
       if (!ctx) return;
       const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;

@@ -30,6 +30,7 @@ export function createLife(scene: Scene) {
   let limit = { peds: 0, cars: 0 };
   return {
     peds: peds.map(p => p.root),
+    traffic: cars.map(c => c.root),
     setQuality(q: "low" | "medium" | "high") {
       limit = q === "low" ? { peds: 0, cars: 0 } : q === "medium" ? { peds: 3, cars: 2 } : { peds: 4, cars: 3 };
       peds.forEach((p, i) => p.root.setEnabled(i < limit.peds)); cars.forEach((c, i) => c.root.setEnabled(i < limit.cars));

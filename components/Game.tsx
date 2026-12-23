@@ -9,6 +9,8 @@ export default function Game() {
   const [ready, setReady] = useState(false), [paused, setPaused] = useState(false);
   const [driving, setDriving] = useState(false), [showStats, setStats] = useState(false), [error, setError] = useState("");
   const [panel, setPanel] = useState<Panel | null>(null);
+  const opened = useRef(0);
+  useEffect(() => { opened.current = performance.now(); }, [panel?.title]);
   const [quality, setQuality] = useState<Quality>("medium");
 
   useEffect(() => {
@@ -28,8 +30,8 @@ export default function Game() {
     <canvas ref={canvas} />
     <div className="way"><svg className="arrow" viewBox="0 0 24 24" width="44" height="44"><path d="M12 1 22 13h-6v10H8V13H2Z" fill="#ffe14d" stroke="#241a3d" strokeWidth="1.5" /></svg><span className="dist" /></div>
     <div className="toast" aria-live="polite" />
-    {panel && <div className="brief" role="dialog" aria-label={panel.title}><h2>{panel.title}</h2><small>{panel.sub}</small><p>{panel.text}</p>
-      {panel.options.map(o => <button key={o.id} onClick={() => game.current?.choose(o.id)}>{o.label}</button>)}</div>}
+    {panel && <div className={panel.dock ? "brief dock" : "brief"} role="dialog" aria-label={panel.title}><h2>{panel.title}</h2><small>{panel.sub}</small><p>{panel.text}</p>
+      {panel.options.map(o => <button key={o.id} onClick={() => { if (performance.now() - opened.current > 400) game.current?.choose(o.id); }}>{o.label}</button>)}</div>}
     <div className="prompt" aria-live="polite" /><div className="flash" />
     {!ready && <p className="note">{error || "Loading the block…"}</p>}
     <header><section><b className="title" /><span className="goal" /></section><b className="cash" /><button data-key="KeyM">Map</button><button onClick={() => game.current?.journal()}>Journal</button><button onClick={() => game.current?.setPaused(true)}>Pause</button></header>

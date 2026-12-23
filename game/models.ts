@@ -14,23 +14,28 @@ function load(scene: Scene, name: string) {
   return m.get(name)! as ReturnType<typeof LoadAssetContainerAsync>;
 }
 
-export type Look = { female?: boolean; hair?: string; skin?: number[]; shirt?: number[]; legs?: number[] };
-const BASE = { skin: [0.55, 0.27, 0.16], shirt: [0.9, 0.08, 0.28], legs: [0.04, 0.07, 0.2] };
+export type Look = { shoe?: number[]; female?: boolean; hair?: string; skin?: number[]; shirt?: number[]; legs?: number[] };
+const BASE = { shoe: [0.85, 0.82, 0.75], skin: [0.55, 0.27, 0.16], shirt: [0.9, 0.08, 0.28], legs: [0.04, 0.07, 0.2] };
+/** Outfits are vertex colours. The original is kept so clothes can be changed back. */
+export function recolor(parent: TransformNode, look: Look) {
+  for (const mesh of parent.getChildMeshes() as Mesh[]) {
+    const data = mesh.metadata?.original ?? mesh.getVerticesData?.("color"); if (!data) continue;
+    if (!mesh.metadata?.original) { mesh.makeGeometryUnique(); mesh.metadata = { ...mesh.metadata, original: Float32Array.from(data) }; }
+    const c = Float32Array.from(data), step = c.length / mesh.getTotalVertices();
+    for (let i = 0; i < c.length; i += step)
+      for (const k of ["skin", "shirt", "legs", "shoe"] as const)
+        if (look[k] && BASE[k].every((v, j) => Math.abs(data[i + j] - v) < 0.03)) c.set(look[k]!, i);
+    mesh.setVerticesData("color", c, true, step);
+  }
+}
+
 export async function loadCharacter(scene: Scene, parent: TransformNode, look: Look = {}) {
   const [body, lib, hair] = await Promise.all([look.female ? "female" : "character", "anims", look.hair ?? "hair"].map(n => load(scene, n)));
   const rigs = [body, hair].map(r => {
     const root = r.instantiateModelsToScene(n => n, false).rootNodes[0] as TransformNode; root.parent = parent;
     return new Map(root.getDescendants(false).map(n => [n.name, n]));
   });
-  // Outfits are vertex colours, so each recoloured person gets a private copy of the geometry.
-  if (look.shirt) for (const mesh of parent.getChildMeshes() as Mesh[]) {
-    const data = mesh.getVerticesData("color"); if (!data) continue;
-    const c = Float32Array.from(data), step = c.length / mesh.getTotalVertices();
-    for (let i = 0; i < c.length; i += step)
-      for (const k of ["skin", "shirt", "legs"] as const)
-        if (look[k] && BASE[k].every((v, j) => Math.abs(data[i + j] - v) < 0.03)) c.set(look[k]!, i);
-    mesh.makeGeometryUnique(); mesh.setVerticesData("color", c, false, step);
-  }
+  if (look.shirt) recolor(parent, look);
   const clips: [string, AnimationGroup][] = [];
   for (const g of lib.animationGroups) {
     for (const nodes of rigs) {

@@ -17,7 +17,7 @@ export const VANTAGE: [number, number] = [43, -40];
 type Who = { id: string; name: string; node: TransformNode; role: "friend" | "civilian" | "hostile" | "target" };
 type Result = { id: string; role: Who["role"]; head: boolean } | null;
 
-export function createSniper(scene: Scene, root: HTMLElement, people: Who[], on: { result(r: Result): void; empty(): void; sound(k: "shot" | "click"): void }) {
+export function createSniper(scene: Scene, root: HTMLElement, people: Who[], on: { result(r: Result): void; empty(): void; sound(k: "shot" | "click" | "hit" | "head"): void; gear(): { mag: number; reload: number; cooldown: number; sway: number; length: number; color: string; zooms: number[]; ammo: number }; spend(): void }) {
   const paint = (hex: string) => { const m = new StandardMaterial(hex, scene); m.diffuseColor = Color3.FromHexString(hex); return m; };
   const metal = paint("#232634"), wood = paint("#8a4f32"), deck = paint("#fff0dc");
   const zone = (who: Who, head: boolean) => {
@@ -69,16 +69,24 @@ export function createSniper(scene: Scene, root: HTMLElement, people: Who[], on:
   }
   const labels = people.map(() => make("plate"));
 
-  let armed = false, scoped = false, yaw = -Math.PI / 2, pitch = 0.06, zoom = 2, lens = 2, mag = 4, spare = 8, reload = 0, wait = 0, t = 0, range = "";
+  let previewing = false;
+  let armed = false, scoped = false, yaw = -Math.PI / 2, pitch = 0.06, zoom = 2, lens = 2, mag = 4, spare = 8, flight = 1, fall = 0, pending: (() => void) | null = null, down: TransformNode | null = null, reload = 0, wait = 0, t = 0, range = "";
   const close = () => { scoped = false; };
-  const rearm = () => { mag = 4; spare = 8; reload = wait = 0; gang.forEach(p => { p.who.node.rotation.x = 0; }); };
+  const load = () => { const g = on.gear(); mag = Math.min(g.mag, g.ammo); spare = g.ammo - mag; if (!g.zooms.includes(zoom)) zoom = lens = g.zooms[0];
+    rifle.scaling.z = g.length / 1.25; metal.diffuseColor = Color3.FromHexString(g.color); };
+  const rearm = () => { load(); reload = wait = 0; down = pending = null; fall = 0; gang.forEach(p => { p.who.node.rotation.x = 0; }); };
+  const glow = paint("#000000"); glow.emissiveColor = new Color3(1, 0.85, 0.4);
+  const tracer = CreateCylinder("tracer", { diameter: 0.07, height: 1.6, tessellation: 6 }, scene); tracer.material = glow;
+  const puff = CreateSphere("puff", { diameter: 0.5, segments: 6 }, scene); puff.material = glow;
+  tracer.isPickable = puff.isPickable = false; tracer.setEnabled(false); puff.setEnabled(false);
+  const from3 = new Vector3(), to3 = new Vector3();
   const aimDir = () => {
-    const y = yaw + Math.sin(t * 1.3) * 0.0015, p = pitch + Math.sin(t * 2.1) * 0.0012;
+    const sway = on.gear().sway, y = yaw + Math.sin(t * 1.3) * 0.0015 * sway, p = pitch + Math.sin(t * 2.1) * 0.0012 * sway;
     return new Vector3(Math.sin(y) * Math.cos(p), -Math.sin(p), Math.cos(y) * Math.cos(p));
   };
   const eye = new Vector3(tx + 1, 5, tz);
   const cast = () => scene.pickWithRay(new Ray(eye, aimDir(), 200), m => m.isEnabled() && (!!m.metadata?.wall || !!m.metadata?.who));
-  const startReload = () => { if (reload <= 0 && mag < 4 && spare > 0) { reload = 1.8; on.sound("click"); } };
+  const startReload = () => { if (reload <= 0 && mag < on.gear().mag && spare > 0) { reload = on.gear().reload; on.sound("click"); } };
 
   return {
     get scoped() { return scoped; },
@@ -86,33 +94,52 @@ export function createSniper(scene: Scene, root: HTMLElement, people: Who[], on:
     targets: () => gang.map(p => p.who),
     enter() { if (!scoped) { scoped = true; on.sound("click"); } },
     close, rearm,
+    /** Shows a rifle, enlarged, beside the shopper. */
+    preview(g: { length: number; color: string; at: Vector3 } | null) {
+      previewing = !!g; rifle.setEnabled(previewing);
+      if (g) { rifle.position.set(g.at.x + 0.2, 2.2, g.at.z + 1.2); rifle.rotation.y = Math.PI / 2; rifle.scaling.set(1.8, 1.8, 1.8 * g.length / 1.25); metal.diffuseColor = Color3.FromHexString(g.color); }
+      else { rifle.scaling.set(1, 1, on.gear().length / 1.25); metal.diffuseColor = Color3.FromHexString(on.gear().color); }
+    },
     aim(dx: number, dy: number) { yaw += dx * 0.004 / zoom; pitch = Math.max(-0.3, Math.min(0.5, pitch + dy * 0.004 / zoom)); },
     lookAt(x: number, y: number, z: number) { yaw = Math.atan2(x - eye.x, z - eye.z); pitch = Math.atan2(eye.y - y, Math.hypot(x - eye.x, z - eye.z)); },
-    zoom(step: number) { zoom = Math.max(2, Math.min(8, zoom + step * 2)); },
+    zoom(step: number) { const z = on.gear().zooms; zoom = z[Math.max(0, Math.min(z.length - 1, z.indexOf(zoom) + step))]; },
+    load,
     toggle() { if (armed) { scoped = !scoped; on.sound("click"); } },
     reload: startReload,
     fire() {
-      if (!scoped || reload > 0 || wait > 0) return;
-      if (mag === 0) { startReload(); return; }
-      const hit = cast()?.pickedMesh?.metadata, who = hit?.who as Who | undefined;
-      mag--; wait = 1.1; pitch -= 0.012; on.sound("shot");
-      if (who?.role === "target") who.node.rotation.x = -Math.PI / 2;
-      on.result(who ? { id: who.id, role: who.role, head: hit.head } : null);
-      if (mag === 0 && spare === 0) on.empty();
+      if (!scoped || pending || reload > 0 || wait > 0) return;
+      if (mag === 0) { if (spare > 0) startReload(); else on.empty(); return; }
+      const pick = cast(), hit = pick?.pickedMesh?.metadata, who = hit?.who as Who | undefined;
+      mag--; on.spend(); wait = on.gear().cooldown; on.sound("shot");
+      from3.copyFrom(eye).addInPlace(new Vector3(0, -0.35, 0)); to3.copyFrom(pick?.pickedPoint ?? eye.add(aimDir().scale(60))); flight = 0;
+      const result = who ? { id: who.id, role: who.role, head: hit.head as boolean } : null, last = mag === 0 && spare === 0;
+      // Nothing reacts until the tracer arrives.
+      pending = () => {
+        if (who) on.sound(hit.head ? "head" : "hit");
+        if (who?.role === "target") { down = who.node; fall = 1.6; }
+        on.result(result);
+        if (last) on.empty();
+      };
     },
     update(dt: number, camera: Camera, active: boolean, ready: boolean, mission: boolean, playerPos: Vector3, giver: (id: string) => boolean, hide: boolean, task: string) {
       t += dt; wait -= dt;
-      if (reload > 0 && (reload -= dt) <= 0) { const n = Math.min(4 - mag, spare); mag += n; spare -= n; }
+      if (reload > 0 && (reload -= dt) <= 0) { const n = Math.min(on.gear().mag - mag, spare); mag += n; spare -= n; }
+      if (flight < 1) {
+        flight = Math.min(1, flight + dt / 0.3);
+        Vector3.LerpToRef(from3, to3, flight, tracer.position); tracer.lookAt(to3); tracer.rotation.x += Math.PI / 2;
+        if (flight === 1) { puff.position.copyFrom(to3); puff.scaling.setAll(1); puff.setEnabled(true); pending?.(); pending = null; }
+      } else if (puff.isEnabled()) { puff.scaling.scaleInPlace(Math.max(0, 1 - dt * 5)); if (puff.scaling.x < 0.1) puff.setEnabled(false); }
+      tracer.setEnabled(flight < 1);
+      if (down && fall > 0) { fall -= dt; down.rotation.x = -(Math.min(1, (1.6 - fall) / 0.6) ** 2) * Math.PI / 2; }
       armed = ready; if (!armed) close();
       for (const p of gang) {
-        const node = p.who.node; node.setEnabled(mission); if (!mission) continue;
+        const node = p.who.node, show = mission || (fall > 0); node.setEnabled(show); if (!show) continue;
         // The target paces his patch so he has to be tracked.
         const walking = p.who.role === "target" && node.rotation.x === 0;
         if (walking) { const was = node.position.x; node.position.x = 2 + Math.sin(t * 0.35) * 4; node.rotation.y = node.position.x > was ? Math.PI / 2 : -Math.PI / 2; }
         p.anim?.(walking ? "Walk" : "Idle", dt);
       }
-      rifle.setEnabled(armed && !scoped);
-      rifle.position.set(playerPos.x - 0.25, playerPos.y + 1.2, playerPos.z); rifle.rotation.y = -Math.PI / 2;
+      if (!previewing) { rifle.setEnabled(armed && !scoped); rifle.position.set(playerPos.x - 0.25, playerPos.y + 1.2, playerPos.z); rifle.rotation.y = -Math.PI / 2; }
       root.classList.toggle("armed", armed); root.classList.toggle("scoped", scoped);
       if (scoped) {
         const c = camera as Camera & { position: Vector3; setTarget(v: Vector3): void };
@@ -123,7 +150,7 @@ export function createSniper(scene: Scene, root: HTMLElement, people: Who[], on:
       overlay.hidden = !scoped; hud.hidden = !active || !armed;
       objective.hidden = ident.hidden = rangeBox.hidden = !scoped; mini.hidden = !scoped;
       const put = (el: HTMLElement, v: string) => { if (el.textContent !== v) el.textContent = v; };
-      put(hud, reload > 0 ? "Reloading…" : `${"▮".repeat(mag)}${"▯".repeat(4 - mag)}  ${spare}${scoped ? "" : " · Right-click or Aim"}`);
+      put(hud, reload > 0 ? "Reloading…" : `${"▮".repeat(mag)}${"▯".repeat(Math.max(0, on.gear().mag - mag))}  ${spare}${scoped ? "" : " · Right-click or Aim"}`);
       put(objective, task); put(rangeBox, `${range} · ${zoom}×`);
       (pad.firstChild as HTMLElement).textContent = scoped ? "Exit" : "Aim";
 

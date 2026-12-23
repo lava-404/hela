@@ -51,3 +51,8 @@ Tested in headless Chromium with a touch viewport (body shot, head shot, bystand
 Guided next-contact waypoint after each mission, city map (Map button or M; three zoom levels, wheel/pinch, Set destination), and a new scope with 2/4/6/8× optical zoom, minimap and pacing target. No save changes.
 
 Tested only in headless Chromium (desktop and phone-size touch viewports). Not tested: pinch, mouse fire/right-click, driving routes, real devices. Known: thin palm trunks can block the camera.
+
+## Stage 7
+Coastline Motors, Harbor Outfitters and Pastel Threads on the west side; five cars, three rifles, four optics, ammunition, clothing; all money moves through `game/economy.ts`. $2 per new contact with traffic or a person while driving. Save version 3 (versions 1 and 2 upgrade in place). "Repeat Contract" from Vex gives upgraded rifles a continuing use.
+
+Changes to note: the standard optic is now 2×/4× (6×/8× are upgrades). Jackets are not included. No new hardware testing or performance measurement.

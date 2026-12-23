@@ -67,3 +67,5 @@ header .goal{background:none;border:0;padding:0}
 .scoped header,.scoped .toast+.brief{visibility:hidden}
 .scoped .toast{top:18%}
 @media (pointer:coarse){.scoped .guns{left:auto;right:10px;bottom:56px;top:auto;flex-direction:column;gap:4px}.scoped .guns button{width:44px;height:44px}}
+.brief.dock{left:auto;right:8px;top:8px;bottom:8px;transform:none;width:min(300px,46%);align-content:start;max-height:none}
+@media (pointer:coarse){.brief.dock{left:8px;right:auto}}

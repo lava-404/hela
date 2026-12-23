@@ -1,8 +1,9 @@
+import { ITEMS, buy, equip, gear, item, parseInventory, starter, transact, type Wallet } from "./economy";
 // Missions, people, dialogue and progress. Pure data and logic: no rendering imports.
 type XZ = [number, number];
 export type Step = { text: string; kind: "enterCar" | "interact" | "arrive" | "snipe"; at?: XZ; inCar?: boolean; prompt?: string; take?: boolean; drop?: boolean; board?: string; leave?: boolean };
-export type Mission = { id: string; title: string; giver: string; brief: string; reward: number; requires: string[]; friend?: number; limit?: number; steps: Step[] };
-export type Panel = { title: string; sub: string; text: string; options: { id: string; label: string }[] };
+export type Mission = { id: string; title: string; giver: string; brief: string; reward: number; requires: string[]; friend?: number; limit?: number; repeat?: boolean; steps: Step[] };
+export type Panel = { dock?: boolean; preview?: string; title: string; sub: string; text: string; options: { id: string; label: string }[] };
 
 const car: Step = { text: "Get into your car", kind: "enterCar" };
 const use = (text: string, at: XZ, prompt: string, more: Partial<Step> = {}): Step => ({ text, at, prompt, kind: "interact", ...more });
@@ -53,26 +54,28 @@ export const MISSIONS: Mission[] = [
     [use("Collect the bait from Marisol", [6, -15.4], "collect Theo's bait", { take: true }), use("Bring it to Theo", [43, 26], "hand over the bait", { drop: true })], { friend: 1 }),
   m("quiet-deal", "The Quiet Deal", "vex", 600, "Cass Vantor is squeezing my bar. He meets his crew on the south lot. Take the lookout. Only Vantor, marked in red. A clean head shot pays extra. Hit anyone else and we're done.",
     [use("Set up at the lookout", [43, -40], "take the sniper position"), { text: "Take out the marked target: Cass Vantor", kind: "snipe", at: [43, -40] }], { requires: ["first-delivery"] }),
+  m("contract", "Repeat Contract", "vex", 400, "Another of Vantor's people is back on the south lot. Same rules. Bring your own rounds.",
+    [use("Set up at the lookout", [43, -40], "take the sniper position"), { text: "Take out the marked target", kind: "snipe", at: [43, -40] }], { requires: ["quiet-deal"], repeat: true }),
   m("cruise", "Coastal Cruise", "theo", 400, "Drive me down the shore. South end, then all the way north.",
     [car, use("Pick up Theo", [43, 26], "help Theo aboard", { inCar: true, board: "Theo" }), go("Cruise to the south end", [42, -40]), go("Cruise to the north end", [42, 40], { leave: true })], { requires: ["favour"], friend: 2 }),
 ];
 
 export const LEVELS = ["Stranger", "Acquaintance", "Friend", "Close Friend"];
 export const levelOf = (points: number) => (points >= 60 ? 3 : points >= 30 ? 2 : points >= 10 ? 1 : 0);
-type Save = { v: 2; cash: number; done: string[]; failed: string[]; active: { id: string; step: number } | null; rel: Record<string, number>; seen: string[] };
+type Save = Wallet & { v: 3; done: string[]; failed: string[]; active: { id: string; step: number } | null; rel: Record<string, number>; seen: string[] };
 export type Store = { getItem(k: string): string | null; setItem(k: string, v: string): void };
-const KEY = "hela-save", fresh = (): Save => ({ v: 2, cash: 0, done: [], failed: [], active: null, rel: {}, seen: [] });
+const KEY = "hela-save", fresh = (): Save => ({ v: 3, cash: 0, inv: starter(), log: [], done: [], failed: [], active: null, rel: {}, seen: [] });
 
 /** Reads a save, upgrading version 1 (Stage 4) without losing anything. */
 export function parseSave(raw: string | null): Save {
   try {
     const s = JSON.parse(raw ?? "");
-    if ((s.v !== 1 && s.v !== 2) || !Number.isFinite(s.cash) || s.cash < 0) return fresh();
+    if (![1, 2, 3].includes(s.v) || !Number.isFinite(s.cash) || s.cash < 0) return fresh();
     const list = (a: unknown) => (Array.isArray(a) ? a.filter((x): x is string => typeof x === "string") : []);
     const found = MISSIONS.find(x => x.id === s.active?.id), step = s.active?.step;
     const rel = Object.fromEntries(Object.entries(s.rel ?? {}).filter(([, v]) => Number.isFinite(v))) as Record<string, number>;
     if (s.v === 1 && list(s.done).includes("first-delivery")) rel.rico = 20;
-    return { v: 2, cash: s.cash, done: list(s.done), failed: list(s.failed), rel, seen: list(s.seen),
+    return { v: 3, cash: Math.floor(s.cash), inv: parseInventory(s.inv), log: Array.isArray(s.log) ? s.log : [], done: list(s.done), failed: list(s.failed), rel, seen: list(s.seen),
       active: found && Number.isInteger(step) && step >= 0 && step < found.steps.length ? { id: found.id, step } : null };
   } catch { return fresh(); }
 }
@@ -90,7 +93,7 @@ export function createStory(store: Store, notify: (text: string) => void) {
   };
   /** Points count once per topic, so repeating a chat earns nothing. */
   const once = (key: string, id: string, pts: number) => { if (!save.seen.includes(key)) { save.seen.push(key); like(id, pts); write(); } };
-  const open = (x: Mission) => !save.done.includes(x.id) && x.requires.every(r => save.done.includes(r)) && level(x.giver) >= (x.friend ?? 0);
+  const open = (x: Mission) => (x.repeat || !save.done.includes(x.id)) && x.requires.every(r => save.done.includes(r)) && level(x.giver) >= (x.friend ?? 0);
   const end = (failed: boolean) => { const x = active(); if (!x) return; if (failed) save.failed.push(x.id); save.active = null; write(); };
 
   const chat = (id: string, text?: string): Panel => {
@@ -113,11 +116,28 @@ export function createStory(store: Store, notify: (text: string) => void) {
   };
 
   /** The next story contact when nothing is active. Friendship-gated jobs still point at their giver. */
-  const next = () => (save.active ? undefined : MISSIONS.find(x => open(x)) ?? MISSIONS.find(x => !save.done.includes(x.id) && x.requires.every(r => save.done.includes(r))));
+  const next = () => (save.active ? undefined : MISSIONS.find(x => !x.repeat && open(x)) ?? MISSIONS.find(x => !x.repeat && !save.done.includes(x.id) && x.requires.every(r => save.done.includes(r))));
   const PLACE: Record<string, string> = { rico: "by your parking spot", marisol: "outside the corner shop", dev: "at the south taxi stand", june: "on the promenade", theo: "on the north promenade", vex: "at the south lot" };
   const guide = () => { const x = next(); if (!x) return null; const n = NPCS.find(p => p.id === x.giver)!; return { id: n.id, ready: open(x), mission: x.id, text: `Meet ${n.name} ${PLACE[n.id]}` }; };
 
+  const names = { dealer: "Coastline Motors", arms: "Harbor Outfitters", clothes: "Pastel Threads" } as const;
+  const shop = (id: keyof typeof names, note = "Pick something to preview it."): Panel => ({ dock: true, title: names[id], sub: `Cash $${save.cash}${id === "arms" ? ` · ${save.inv.ammo} rounds` : ""}`, text: note,
+    options: [...ITEMS.filter(i => i.shop === id).map(i => {
+      const i2 = save.inv, on = [i2.car, i2.rifle, i2.optic, ...Object.values(i2.worn)].includes(i.id);
+      const own = i2.owned.includes(i.id) || (i.extraMag && i2.extMag);
+      return { id: `view:${i.id}`, label: `${i.name} · ${on ? "Equipped" : own ? "Owned" : `$${i.price}`}` };
+    }), { id: "close", label: "Leave" }] });
+  const view = (id: string, confirm = false): Panel => {
+    const i = item(id)!, own = save.inv.owned.includes(id) || (!!i.extraMag && save.inv.extMag);
+    const options = own && !i.rounds ? (i.extraMag ? [] : [{ id: `equip:${id}`, label: i.car ? "Retrieve this car" : "Equip" }])
+      : [{ id: `${confirm ? "buy" : "confirm"}:${id}`, label: confirm ? `Confirm: pay $${i.price}` : `Buy for $${i.price}` }];
+    return { dock: true, preview: id, title: i.name, sub: `Cash $${save.cash}`, text: i.info, options: [...options, { id: `shop:${i.shop}`, label: "Back" }] };
+  };
+
   return {
+    shop, inv: () => save.inv, gear: () => gear(save.inv),
+    spendRound() { if (save.inv.ammo > 0) { save.inv.ammo--; write(); } },
+    penalty() { if (save.cash <= 0) return; transact(save, "penalty", -2, "Collision"); notify("-$2 Collision penalty"); write(); },
     guide, chat, journal, active, level,
     get cash() { return save.cash; }, get step() { return save.active?.step ?? 0; }, get timeLeft() { return timeLeft; }, get tip() { return tip; },
     current: () => active()?.steps[save.active!.step],
@@ -130,9 +150,9 @@ export function createStory(store: Store, notify: (text: string) => void) {
       const x = active();
       if (!x || x.steps[save.active!.step].kind !== "snipe") return null;
       if (!hit) { notify("Missed."); return null; }
-      if (hit.role === "civilian" || hit.role === "friend") { save.cash = Math.max(0, save.cash - 150); like(x.giver, -5); end(true); notify("You hit a bystander. Mission failed, -$150."); return null; }
+      if (hit.role === "civilian" || hit.role === "friend") { transact(save, "penalty", -150, "Bystander hit"); like(x.giver, -5); end(true); notify("You hit a bystander. Mission failed, -$150."); return null; }
       if (hit.role !== "target") { notify("That's crew, not Vantor."); return null; }
-      if (hit.head) save.cash += 250;
+      if (hit.head) transact(save, "bonus", 250, "Precision");
       this.advance(); notify(`Target down. +$${x.reward}${hit.head ? " and +$250 precision bonus" : ""}`);
       return chat(x.giver, hit.head ? "One shot, clean. The bar's mine again. You'll hear from me." : "It's done. The bar breathes again. You'll hear from me.");
     },
@@ -140,7 +160,7 @@ export function createStory(store: Store, notify: (text: string) => void) {
     advance() {
       const x = active(); if (!x) return;
       if (++save.active!.step >= x.steps.length) {
-        save.active = null; save.done.push(x.id); save.failed = save.failed.filter(f => f !== x.id); save.cash += x.reward;
+        save.active = null; save.done.push(x.id); save.failed = save.failed.filter(f => f !== x.id); transact(save, "mission", x.reward, x.title);
         notify(`Mission complete: ${x.title}  +$${x.reward}`); like(x.giver, 20);
         const g = guide(); if (g) notify(`Next: ${g.text}`);
       }
@@ -150,6 +170,10 @@ export function createStory(store: Store, notify: (text: string) => void) {
     /** Handles a panel button and returns the next panel, or null to close. */
     choose(option: string): Panel | null {
       const [kind, id, i] = option.split(":");
+      if (kind === "shop") return shop(id as keyof typeof names);
+      if (kind === "view" || kind === "confirm") return view(id, kind === "confirm");
+      if (kind === "buy") { const msg = buy(save, id); write(); notify(msg); return shop(item(id)!.shop, msg); }
+      if (kind === "equip") { equip(save.inv, id); write(); return shop(item(id)!.shop, `${item(id)!.name} equipped.`); }
       if (kind === "ask") {
         const n = NPCS.find(p => p.id === id)!; once(option, id, 3);
         const p = chat(id, n.a[+i]);
@@ -161,11 +185,11 @@ export function createStory(store: Store, notify: (text: string) => void) {
       if (kind === "secret") { const n = NPCS.find(p => p.id === id)!; tip = n.tip; return chat(id, n.secret); }
       if (kind === "gift") {
         if (save.seen.includes(option)) return chat(id, "I already helped you out. My turn to need one.");
-        save.cash += 75; once(option, id, 2); return chat(id, "Here's $75. Pay it forward.");
+        transact(save, "friendship", 75, "Favour"); once(option, id, 2); return chat(id, "Here's $75. Pay it forward.");
       }
       if (kind === "close") return id ? chat(id, `${NPCS.find(p => p.id === id)!.bio} Not many people ask.`) : null;
       if (kind === "offer") { const x = MISSIONS.find(q => q.id === id)!; return { title: x.title, sub: `Pays $${x.reward}`, text: x.brief, options: [{ id: `accept:${id}`, label: "Accept" }, { id: "close", label: "Not now" }] }; }
-      if (kind === "accept") { const x = MISSIONS.find(q => q.id === id)!; if (!save.active && open(x)) { save.active = { id, step: 0 }; timeLeft = x.limit ?? 0; tip = null; write(); } return null; }
+      if (kind === "accept") { const x = MISSIONS.find(q => q.id === id)!; if (!save.active && open(x)) { save.active = { id, step: 0 }; if (x.giver === "vex") save.inv.ammo = Math.max(save.inv.ammo, 6); timeLeft = x.limit ?? 0; tip = null; write(); } return null; }
       if (kind === "abandon") { end(false); notify("Mission abandoned. You can take it again."); return null; }
       return null;
     },

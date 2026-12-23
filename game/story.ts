@@ -52,7 +52,7 @@ export const MISSIONS: Mission[] = [
   m("favour", "A Favour for a Friend", "theo", 220, "Marisol's holding bait for me. Fetch it, would you?",
     [use("Collect the bait from Marisol", [6, -15.4], "collect Theo's bait", { take: true }), use("Bring it to Theo", [43, 26], "hand over the bait", { drop: true })], { friend: 1 }),
   m("quiet-deal", "The Quiet Deal", "vex", 600, "Cass Vantor is squeezing my bar. He meets his crew on the south lot. Take the lookout. Only Vantor, marked in red. A clean head shot pays extra. Hit anyone else and we're done.",
-    [use("Set up at the lookout", [43, -40], "set up the rifle"), { text: "Take out the marked target: Cass Vantor", kind: "snipe", at: [43, -40] }], { requires: ["first-delivery"] }),
+    [use("Set up at the lookout", [43, -40], "take the sniper position"), { text: "Take out the marked target: Cass Vantor", kind: "snipe", at: [43, -40] }], { requires: ["first-delivery"] }),
   m("cruise", "Coastal Cruise", "theo", 400, "Drive me down the shore. South end, then all the way north.",
     [car, use("Pick up Theo", [43, 26], "help Theo aboard", { inCar: true, board: "Theo" }), go("Cruise to the south end", [42, -40]), go("Cruise to the north end", [42, 40], { leave: true })], { requires: ["favour"], friend: 2 }),
 ];
@@ -112,8 +112,13 @@ export function createStory(store: Store, notify: (text: string) => void) {
       options: [...(save.active ? [{ id: "abandon", label: "Abandon active mission" }] : []), { id: "close", label: "Close" }] };
   };
 
+  /** The next story contact when nothing is active. Friendship-gated jobs still point at their giver. */
+  const next = () => (save.active ? undefined : MISSIONS.find(x => open(x)) ?? MISSIONS.find(x => !save.done.includes(x.id) && x.requires.every(r => save.done.includes(r))));
+  const PLACE: Record<string, string> = { rico: "by your parking spot", marisol: "outside the corner shop", dev: "at the south taxi stand", june: "on the promenade", theo: "on the north promenade", vex: "at the south lot" };
+  const guide = () => { const x = next(); if (!x) return null; const n = NPCS.find(p => p.id === x.giver)!; return { id: n.id, ready: open(x), mission: x.id, text: `Meet ${n.name} ${PLACE[n.id]}` }; };
+
   return {
-    chat, journal, active, level,
+    guide, chat, journal, active, level,
     get cash() { return save.cash; }, get step() { return save.active?.step ?? 0; }, get timeLeft() { return timeLeft; }, get tip() { return tip; },
     current: () => active()?.steps[save.active!.step],
     available: (npc: string) => !save.active && MISSIONS.some(x => x.giver === npc && open(x)),
@@ -137,6 +142,7 @@ export function createStory(store: Store, notify: (text: string) => void) {
       if (++save.active!.step >= x.steps.length) {
         save.active = null; save.done.push(x.id); save.failed = save.failed.filter(f => f !== x.id); save.cash += x.reward;
         notify(`Mission complete: ${x.title}  +$${x.reward}`); like(x.giver, 20);
+        const g = guide(); if (g) notify(`Next: ${g.text}`);
       }
       write();
     },

@@ -14,6 +14,7 @@ import { createAudio } from "./audio";
 import { createStory, MISSIONS, NPCS, type Panel } from "./story";
 import { createLife } from "./life";
 import { createSniper } from "./sniper";
+import { createMap, type Mark } from "./map";
 import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
 import { loadCar, loadCharacter } from "./models";
 
@@ -74,7 +75,8 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   const setPaused = (p: boolean) => { paused = p; audio.mute(p); clear(); if (p && document.pointerLockElement) document.exitPointerLock(); on.paused(p); };
   const use = () => {
     if (briefing) return;
-    const act = action(); if (act) { act.run(); return; }
+    if (story.current()?.kind === "snipe" && !driving && dist(...story.current()!.at!) < 6) { sniper.enter(); return; }
+    const act = action(); if (act) { act.run(); if (story.current()?.kind === "snipe") requestAnimationFrame(() => sniper.enter()); return; }
     if (!driving) {
       if (Math.hypot(player.position.x - car.position.x, player.position.z - car.position.z) > 4) return;
       driving = true; player.setEnabled(false); orbit = 0; pitch = 0.3;
@@ -108,7 +110,8 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
     sound: k => (k === "shot" ? audio.shot() : audio.beep()),
   });
   const gunKey = (code: string) => {
-    if (code === "Aim") sniper.toggle(); else if (code === "Fire") sniper.fire(); else if (code === "KeyR") sniper.reload();
+    if (code === "KeyM") showMap(!map.open);
+    else if (code === "Aim") sniper.toggle(); else if (code === "Fire") sniper.fire(); else if (code === "KeyR") sniper.reload();
     else if (code === "ZoomIn") sniper.zoom(1); else if (code === "ZoomOut") sniper.zoom(-1); else return false;
     return true;
   };
@@ -118,28 +121,50 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   const ui = { title: $(".title"), goal: $(".goal"), cash: $(".cash"), arrow: $(".arrow"), dist: $(".dist"), way: $(".way"), toast: $(".toast") };
   const text = (el: HTMLElement, v: string) => { if (el.textContent !== v) el.textContent = v; };
   let toastTime = 0, briefing = false, pulsed = "";
-  const toast = (v: string) => { ui.toast.textContent = v; toastTime = 4; };
+  const toast = (v: string) => { ui.toast.textContent = toastTime > 0 && ui.toast.textContent ? `${ui.toast.textContent}\n${v}` : v; toastTime = 6; };
   let store: Storage | null = null; try { store = localStorage; } catch { /* blocked */ }
   const story = createStory(store ?? { getItem: () => null, setItem: () => {} }, toast); story.resume();
   const show = (p: Panel | null) => { briefing = !!p; on.panel(p); if (p) { keys.clear(); if (document.pointerLockElement) document.exitPointerLock(); } };
   const choose = (id: string) => {
-    if (id.startsWith("accept")) sniper.rearm();
+    if (id.startsWith("accept")) { sniper.rearm(); dest = null; }
     show(story.choose(id));
     if (driving && story.current()?.kind === "enterCar") story.advance();
   };
-  const spot = (): [number, number] | null => story.current()?.at ?? (story.current() ? [car.position.x, car.position.z] : story.tip ?? (story.available("rico") ? NPCS[0].at : null));
+  // A step pinned to a character's home follows that character if they have wandered.
+  const live = (at: [number, number]): [number, number] => { const n = people.find(q => q.at[0] === at[0] && q.at[1] === at[1]); return n ? [n.node.position.x, n.node.position.z] : at; };
+  let dest: string | [number, number] | null = null;
+  const spot = (): [number, number] | null => {
+    if (typeof dest === "string") {
+      const who = people.find(n => n.name === dest)?.node ?? sniper.targets().find(w => w.name === dest && w.node.isEnabled())?.node;
+      if (who) return [who.position.x, who.position.z];
+      dest = null;
+    } else if (dest) return dest;
+    const o = story.current(); if (o) return o.at ? live(o.at) : [car.position.x, car.position.z];
+    const g = story.guide(); return g ? live(people.find(n => n.id === g.id)!.at) : story.tip;
+  };
+  const marks = (): Mark[] => {
+    const out: Mark[] = [], o = story.current(), g = story.guide(), m = story.active();
+    for (const n of people) if (n.node.isEnabled() && (n.id === g?.id || n.id === m?.giver || story.level(n.id) > 0))
+      out.push({ x: n.node.position.x, z: n.node.position.z, name: n.name, info: `${n.job}${n.id === g?.id ? " · your next contact" : ""}`, kind: "live" });
+    if (m?.id === "quiet-deal") for (const w of sniper.targets()) if (w.role === "target") out.push({ x: w.node.position.x, z: w.node.position.z, name: w.name, info: "Marked target (live position)", kind: "target" });
+    if (o) { const at = o.at ? live(o.at) : [car.position.x, car.position.z]; out.push({ x: at[0], z: at[1], name: o.kind === "snipe" || o.prompt === "take the sniper position" ? "Vantage point" : "Objective", info: o.text, kind: "goal" }); }
+    return out;
+  };
+  const me = () => { const p = driving ? car : player; return { x: p.position.x, z: p.position.z, angle: p.rotation.y }; };
+  const map = createMap(root, solids, () => ({ marks: marks(), me: me() }), m => { dest = m.kind === "live" || m.kind === "target" ? m.name : [m.x, m.z]; showMap(false); toast(`Destination set: ${m.name}`); }, () => showMap(false));
+  const showMap = (v: boolean) => { if (v && (briefing || sniper.scoped)) return; clear(); map.toggle(v); if (v && document.pointerLockElement) document.exitPointerLock(); };
   const dist = (x: number, z: number) => { const p = driving ? car.position : player.position; return Math.hypot(p.x - x, p.z - z); };
-  const nearby = () => (driving ? undefined : people.find(n => n.node.isEnabled() && dist(n.at[0], n.at[1]) < 2.6));
+  const nearby = () => (driving ? undefined : people.find(n => n.node.isEnabled() && dist(n.node.position.x, n.node.position.z) < 2.6));
   /** What E would do right now, if anything. */
   const action = () => {
     const o = story.current();
     if (o?.kind === "interact" && dist(...o.at!) < 4.5 && Math.abs(speed) < 2 && (!o.inCar || driving))
       return { label: o.prompt!, run: () => {
-        if (o.prompt === "take a photo") { fade(); toast("Photo taken"); } else toast(o.take ? "Picked up. You are carrying it." : "Done");
+        if (o.prompt === "take a photo") { fade(); toast("Photo taken"); } else if (o.take) toast("Picked up. You are carrying it.");
         story.advance(); audio.thud();
       } };
     const n = nearby();
-    return n ? { label: `talk to ${n.name}`, run: () => show(story.chat(n.id)) } : null;
+    return n ? { label: `talk to ${n.name}`, run: () => { if (dest === n.name) dest = null; const g = story.guide(); show(g?.id === n.id && g.ready ? story.choose(`offer:${g.mission}`) : story.chat(n.id)); } } : null;
   };
 
   // The package: waiting at the pickup, then held by the player until delivered.
@@ -182,7 +207,7 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   const abort = new AbortController(), o = { signal: abort.signal };
   const press = (code: string) => { if (paused) return; audio.start(); audio.mute(false); if (briefing || gunKey(code)) return; if (code === "KeyE") use(); else keys.add(code); };
   addEventListener("keydown", e => {
-    if (e.code === "Escape") { if (!e.repeat) { if (briefing) show(null); else if (sniper.scoped) sniper.close(); else setPaused(!paused); } return; }
+    if (e.code === "Escape") { if (!e.repeat) { if (briefing) show(null); else if (map.open) showMap(false); else if (sniper.scoped) sniper.close(); else setPaused(!paused); } return; }
     if (e.code === "KeyJ" && !e.repeat && !paused) { show(briefing ? null : story.journal()); return; }
     if (e.code === "Space") e.preventDefault();
     if (!e.repeat) press(e.code);
@@ -190,7 +215,7 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
   addEventListener("keyup", e => keys.delete(e.code), o);
   addEventListener("blur", () => setPaused(true), o);
   document.addEventListener("visibilitychange", () => { if (document.hidden) setPaused(true); }, o);
-  document.addEventListener("pointerlockchange", () => { if (!document.pointerLockElement && !paused && !briefing) { if (sniper.scoped) sniper.close(); else setPaused(true); } }, o);
+  document.addEventListener("pointerlockchange", () => { if (!document.pointerLockElement && !paused && !briefing && !map.open) { if (sniper.scoped) sniper.close(); else setPaused(true); } }, o);
   const look = (dx: number, dy: number) => { if (sniper.scoped) { sniper.aim(dx, dy); return; } lookIdle = 0; if (driving) orbit = Math.max(-2.6, Math.min(2.6, orbit + dx * 0.004)); else yaw += dx * 0.005; pitch = Math.min(1.1, Math.max(0.1, pitch + dy * 0.004)); };
   const moveStick = (e: PointerEvent) => {
     const r = stick.getBoundingClientRect(), h = r.width / 2;
@@ -213,7 +238,7 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
     else if (e.pointerId === lookId) { look(e.clientX - lx, e.clientY - ly); lx = e.clientX; ly = e.clientY; }
     else if (document.pointerLockElement === canvas) look(e.movementX, e.movementY);
   }, o);
-  canvas.addEventListener("mousedown", e => { if (paused || briefing) return; if (e.button === 2) sniper.toggle(); else if (e.button === 0) sniper.fire(); }, o);
+  canvas.addEventListener("mousedown", e => { if (paused || briefing || map.open) return; if (e.button === 2) sniper.toggle(); else if (e.button === 0) sniper.fire(); }, o);
   root.addEventListener("contextmenu", e => e.preventDefault(), o);
   addEventListener("wheel", e => { if (sniper.scoped) sniper.zoom(e.deltaY < 0 ? 1 : -1); }, o);
   const up = (e: PointerEvent) => {
@@ -237,7 +262,7 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
 
   engine.runRenderLoop(() => {
     const raw = engine.getDeltaTime(), dt = Math.min(raw / 1000, 0.05);
-    if (!paused && !briefing && !sniper.scoped && !(coarse.matches && innerHeight > innerWidth)) {
+    if (!paused && !briefing && !map.open && !sniper.scoped && !(coarse.matches && innerHeight > innerWidth)) {
       const fwd = has("KeyW", "ArrowUp") - has("KeyS", "ArrowDown") - jy;
       const side = has("KeyD", "ArrowRight") - has("KeyA", "ArrowLeft") + jx;
       if (driving) {
@@ -278,7 +303,11 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
       if (!briefing) story.tick(dt);
       const riding = story.passenger();
       for (const n of people) {
-        n.node.setEnabled(n.name !== riding); n.anim?.("Idle", dt);
+        n.node.setEnabled(n.name !== riding);
+        // Theo strolls his stretch of promenade and stops when you come close.
+        const stroll = n.id === "theo" && dist(n.node.position.x, n.node.position.z) > 6;
+        if (stroll) { const z = 26 + Math.sin(clock * 0.2) * 4; n.node.rotation.y = z > n.node.position.z ? 0 : Math.PI; n.node.position.z = z; }
+        n.anim?.(stroll ? "Walk" : "Idle", dt);
         if (dist(n.at[0], n.at[1]) < 6) n.node.rotation.y = Math.atan2((driving ? car : player).position.x - n.at[0], (driving ? car : player).position.z - n.at[1]);
       }
       const step = story.current();
@@ -292,18 +321,20 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
     audio.drive(driving, speed);
     const near = !driving && Math.hypot(player.position.x - car.position.x, player.position.z - car.position.z) <= 4;
     const act = action(), to = spot(), q = story.active(), o = story.current();
-    text(ui.title, q?.title ?? "Free roam");
-    text(ui.goal, q ? `${story.step + 1}/${q.steps.length} · ${o!.text}${q.limit ? ` · ${Math.ceil(story.timeLeft)}s` : ""}${story.holding() ? " · 📦" : ""}${story.passenger() ? ` · 🧍 ${story.passenger()} aboard` : ""}` : "Talk to people · J for journal");
+    text(ui.title, q?.title ?? (story.guide() ? "Next" : "Free roam"));
+    if (dest && to && dist(...to) < 4) dest = null;
+    text(ui.goal, q ? `${story.step + 1}/${q.steps.length} · ${o!.text}${q.limit ? ` · ${Math.ceil(story.timeLeft)}s` : ""}${story.holding() ? " · 📦" : ""}${story.passenger() ? ` · 🧍 ${story.passenger()} aboard` : ""}` : story.guide()?.text ?? "Talk to people · J for journal");
     text(ui.cash, `$${story.cash}`);
     marker.setEnabled(!!to && dist(...to) > 8); ui.way.hidden = !to;
-    const at2 = o?.at;
+    const at2 = o?.at ? live(o.at) : undefined;
     ring.setEnabled(!!at2); if (at2) ring.position.set(at2[0], 0.15, at2[1]);
     crate.setEnabled(!!o?.take); held.setEnabled(story.holding());
     if (o?.take) { crate.position.set(o.at![0], 0.6 + Math.sin(clock * 2) * 0.12, o.at![1]); crate.rotation.y = clock * 0.8; }
     if (to) {
       marker.position.set(to[0], 3.5, to[1]);
       const p = driving ? car.position : player.position, d = dist(...to), id = to.join();
-      ui.arrow.style.transform = `rotate(${Math.atan2(to[0] - p.x, to[1] - p.z) - yaw}rad)`; text(ui.dist, `${Math.round(d)} m`);
+      ui.arrow.style.transform = `rotate(${Math.atan2(to[0] - p.x, to[1] - p.z) - yaw}rad)`; const who = typeof dest === "string" ? dest : !o && !dest ? people.find(n => n.id === story.guide()?.id)?.name : undefined;
+      text(ui.dist, `${who ? `${who} · ` : ""}${Math.round(d)} m`);
       ui.way.classList.toggle("close", d < 14);
       if (d < 14 && pulsed !== id) { pulsed = id; audio.beep(); }
     }
@@ -326,7 +357,9 @@ export function createGame(root: HTMLElement, canvas: HTMLCanvasElement, stats: 
     Vector3.LerpToRef(camera.position, target.set(at.x - sy * reach * flat, at.y + lift + Math.sin(pitch) * reach, at.z - cy * reach * flat), 1 - Math.exp(-dt * 12), camera.position);
     camera.setTarget(target.set(at.x + sy * ahead, at.y + (driving ? 0.4 : 1.6), at.z + cy * ahead));
     const sn = story.current();
-    sniper.update(paused ? 0 : dt, camera, sn?.kind === "snipe", sn?.kind === "snipe" && !driving && dist(...sn.at!) < 6, story.active()?.id === "quiet-deal", player.position, id => story.available(id), paused || briefing);
+    sniper.update(paused ? 0 : dt, camera, sn?.kind === "snipe", sn?.kind === "snipe" && !driving && dist(...sn.at!) < 6, story.active()?.id === "quiet-deal", player.position, id => story.available(id), paused || briefing || map.open,
+      sn ? sn.text : "");
+    map.refresh(); if (sniper.scoped) map.mini(sniper.mini);
     player.setEnabled(!driving && !sniper.scoped);
     scene.render();
     frames++; time += raw; worst = Math.max(worst, raw);

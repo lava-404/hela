@@ -46,3 +46,8 @@ Tested: logic script (save migration, all missions completed by advancing steps,
 "The Quiet Deal" (from Vex, after The First Delivery): $600, plus $250 for a head shot; hitting a bystander fails it and costs $150. Right-click or Aim to scope, click or Fire to shoot, wheel or +/- to zoom, R to reload. Nameplates are DOM labels for nearby characters. The save stays at version 2 (no new fields).
 
 Tested in headless Chromium with a touch viewport (body shot, head shot, bystander hit, refresh), plus a logic script completing all 8 missions. Not tested: mouse aiming controls, out-of-ammo, or any real device. Labels are not hidden behind walls.
+
+## Stage 6.1
+Guided next-contact waypoint after each mission, city map (Map button or M; three zoom levels, wheel/pinch, Set destination), and a new scope with 2/4/6/8× optical zoom, minimap and pacing target. No save changes.
+
+Tested only in headless Chromium (desktop and phone-size touch viewports). Not tested: pinch, mouse fire/right-click, driving routes, real devices. Known: thin palm trunks can block the camera.
